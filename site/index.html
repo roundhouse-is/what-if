@@ -280,7 +280,8 @@
   -v <span class="c-s">"$PWD:/work:ro"</span> -e WHAT_IF_MEDIA_ROOTS=/work \
   ghcr.io/roundhouse-is/what-if:latest
 
-<span class="c-c"># MCP over Streamable HTTP at http://127.0.0.1:8790/_/mcp</span></code></pre>
+<span class="c-c"># MCP over Streamable HTTP at http://127.0.0.1:8790/_/mcp</span>
+<span class="c-c"># or OAuth 2.1 (JWKS or introspection): see Configuration</span></code></pre>
     </div>
     <div class="code-panel" role="tabpanel" id="p-cfg" aria-labelledby="t-cfg">
 <div class="install"><code><span class="c-p" aria-hidden="true">$ </span>what-if doctor</code><button type="button" class="copy" data-copy="what-if doctor">Copy</button></div>
@@ -310,6 +311,7 @@ min_confidence = 0.70</code></pre>
   <div class="split-text">
     <h2 id="h-fit">Works with the endpoint you have.</h2>
     <p class="sub">Each needs a base URL, a key and a model. No custom request headers.</p>
+    <p class="small muted">In HTTP mode, require a server token or <a href="/docs/reference/configuration.html#http-auth-composition">OAuth 2.1</a>, and let each caller bring their own upstream key.</p>
     <p class="small muted">what-if runs no model itself, accepts no inline base64, and does not replace your rules, regexes or sandboxes.</p>
   </div>
   <dl class="plat">
