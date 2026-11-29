@@ -289,3 +289,60 @@ func TestParseOpenAIModelsCapsFiltering(t *testing.T) {
 		t.Fatalf("expected chat-only models excluded when metadata exists, got %+v", filtered)
 	}
 }
+
+func TestParseOpenAIModelsMixedCapabilities(t *testing.T) {
+	mixed := []byte(`{
+		"object": "list",
+		"data": [
+			{
+				"id": "qwen3-embedding-0.6b",
+				"owned_by": "roundhouse",
+				"capabilities": {"embedding": {"dimensions": 1024}}
+			},
+			{
+				"id": "clef-flash",
+				"owned_by": "roundhouse",
+				"capabilities": ["systemone", "rerank"],
+				"roundhouse": {
+					"state": "ready",
+					"modalities": ["text"],
+					"caps": {"decision": true}
+				}
+			},
+			{
+				"id": "d1-omni-2b",
+				"owned_by": "roundhouse",
+				"capabilities": null,
+				"roundhouse": {
+					"state": "idle",
+					"modalities": ["text", "image", "audio"],
+					"caps": {"decision": true}
+				}
+			},
+			{
+				"id": "custom-decider",
+				"owned_by": "custom",
+				"capabilities": {"decision": true}
+			}
+		]
+	}`)
+
+	models, err := parseOpenAIModels(mixed)
+	if err != nil {
+		t.Fatalf("parseOpenAIModels(mixed): %v", err)
+	}
+	if len(models) != 3 {
+		t.Fatalf("expected 3 decision models, got %d (%+v)", len(models), models)
+	}
+	if models[0].ID != "clef-flash" || models[0].State != "ready" ||
+		len(models[0].Capabilities) != 2 || models[0].Capabilities[0] != "systemone" ||
+		len(models[0].Modalities) != 1 || models[0].Modalities[0] != "text" {
+		t.Fatalf("unexpected first model metadata: %+v", models[0])
+	}
+	if models[1].ID != "d1-omni-2b" || models[1].State != "idle" || len(models[1].Modalities) != 3 {
+		t.Fatalf("unexpected second model metadata: %+v", models[1])
+	}
+	if models[2].ID != "custom-decider" || !models[2].Decision {
+		t.Fatalf("unexpected third model metadata: %+v", models[2])
+	}
+}

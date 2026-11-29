@@ -46,9 +46,9 @@ func (c *Client) ListModels(ctx context.Context, baseURL, apiKey string) ([]Mode
 func parseOpenAIModels(body []byte) ([]ModelInfo, error) {
 	var raw struct {
 		Data []struct {
-			ID           string   `json:"id"`
-			OwnedBy      string   `json:"owned_by"`
-			Capabilities []string `json:"capabilities"`
+			ID           string          `json:"id"`
+			OwnedBy      string          `json:"owned_by"`
+			Capabilities json.RawMessage `json:"capabilities"`
 			Caps         *struct {
 				Decision *bool `json:"decision"`
 			} `json:"caps"`
@@ -69,14 +69,34 @@ func parseOpenAIModels(body []byte) ([]ModelInfo, error) {
 	parsed := make([]ModelInfo, 0, len(raw.Data))
 	for _, entry := range raw.Data {
 		info := ModelInfo{
-			ID:           entry.ID,
-			OwnedBy:      entry.OwnedBy,
-			Capabilities: entry.Capabilities,
+			ID:      entry.ID,
+			OwnedBy: entry.OwnedBy,
 		}
 		if len(entry.Capabilities) > 0 {
-			hasMetadata = true
-			if slices.Contains(entry.Capabilities, "systemone") || slices.Contains(entry.Capabilities, "decision") {
-				info.Decision = true
+			var rawCaps any
+			if err := json.Unmarshal(entry.Capabilities, &rawCaps); err != nil {
+				return nil, err
+			}
+			switch caps := rawCaps.(type) {
+			case []any:
+				var capsList []string
+				if err := json.Unmarshal(entry.Capabilities, &capsList); err != nil {
+					return nil, err
+				}
+				info.Capabilities = capsList
+				if len(capsList) > 0 {
+					hasMetadata = true
+					if slices.Contains(capsList, "systemone") || slices.Contains(capsList, "decision") {
+						info.Decision = true
+					}
+				}
+			case map[string]any:
+				if len(caps) > 0 {
+					hasMetadata = true
+				}
+				if caps["decision"] == true || caps["systemone"] == true {
+					info.Decision = true
+				}
 			}
 		}
 		if entry.Caps != nil && entry.Caps.Decision != nil {
