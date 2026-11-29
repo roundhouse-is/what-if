@@ -33,6 +33,8 @@ GO      := $(HOST_GO)
 GOFMT   := gofmt
 endif
 
+GO_SRC     := $(wildcard *.go cmd internal)
+
 ##@ Build & Quality
 
 build: ## Build the static what-if binary into bin/what-if
@@ -41,12 +43,14 @@ build: ## Build the static what-if binary into bin/what-if
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/what-if ./cmd/what-if
 
 fmt: ## Format Go source files
-	$(GOFMT) -w -s .
+	@if [ -n "$(GO_SRC)" ]; then $(GOFMT) -w -s $(GO_SRC); fi
 
 fmt/check: ## Fail if Go source files are not gofmt-formatted
-	@unformatted="$$($(GOFMT) -l -s .)"; \
-	if [ -n "$$unformatted" ]; then \
-		echo "not gofmt-formatted:"; echo "$$unformatted"; exit 1; \
+	@if [ -n "$(GO_SRC)" ]; then \
+		unformatted="$$($(GOFMT) -l -s $(GO_SRC))"; \
+		if [ -n "$$unformatted" ]; then \
+			echo "not gofmt-formatted:"; echo "$$unformatted"; exit 1; \
+		fi; \
 	fi
 
 vet: ## Run go vet
