@@ -271,33 +271,35 @@ code { font-family: var(--mono); font-size: 0.92em; }
   *, *::before, *::after { animation: none !important; transition-duration: 0.001ms !important; }
 }
 
-/* Uses: one batch call drawn as rows, then the rules for reading it, then a lookup table. */
-.w96 { width: 96%; } .w97 { width: 97%; }
-.batch { margin: 0; max-width: 920px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
-.batch-q { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
-.batch-k { font: 12px var(--mono); color: var(--text-4); }
-.batch-qt { font-weight: 500; color: var(--text); }
-.batch-type { margin-left: auto; font: 12px var(--mono); color: var(--text-4); }
-.batch-rows > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 32px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line); }
-.batch-in { display: flex; gap: 12px; color: var(--text-2); }
-.batch-id { flex: none; font: 500 13px/1.75 var(--mono); color: var(--text-4); }
-.batch-out { display: grid; gap: 6px; }
-.batch-out .p { grid-template-columns: 3em minmax(0, 1fr) 3.2em; }
-.batch-rows > .is-unsure .batch-out { padding: 6px 10px; margin: -4px -11px; border: 1px dashed var(--warn); border-radius: 4px; }
-.batch-rows > .is-unsure .p-bar i { background: var(--text-4); }
-.batch .fig-cap { border-top: 0; }
-.rules { margin-top: 24px; max-width: 920px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px 32px; font-size: 15px; color: var(--text-3); }
-.rules strong { display: block; color: var(--text); font-weight: 500; }
-.uses { margin-top: 48px; width: 100%; max-width: 920px; border-collapse: collapse; font-size: 15px; }
+/* Uses: an agent's fork drawn as a flow that ends in act or ask, then moments mapped to tools. */
+.flowx { margin: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.flowx-steps { padding: 20px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.1fr); gap: 32px; align-items: center; }
+.flowx-steps > li { position: relative; }
+.flowx-steps > li + li::before { content: "\2192"; position: absolute; left: -24px; top: 50%; transform: translateY(-50%); font: 16px var(--mono); color: var(--text-4); }
+.flowx-out { display: grid; gap: 12px; }
+.flowx-step { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
+.flowx-k { font: 12px var(--mono); color: var(--text-4); }
+.flowx-t { font-weight: 500; color: var(--text); }
+.flowx-d { font-size: 14px; color: var(--text-3); overflow-wrap: anywhere; }
+.flowx-d.mono { font: 13px var(--mono); }
+.flowx-us { border-color: var(--accent); background: var(--accent-soft); }
+.flowx-us .flowx-k { color: var(--accent-text); }
+.flowx-warn { border-style: dashed; border-color: var(--warn); }
+.flowx .fig-cap { border-top: 1px solid var(--line); }
+.uses { margin-top: 40px; width: 100%; border-collapse: collapse; font-size: 15px; }
 .uses th, .uses td { padding: 13px 24px 13px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; }
 .uses thead th { padding-top: 0; font: 400 13px var(--sans); color: var(--text-4); border-bottom-color: var(--line-strong); }
-.uses tbody th { font-weight: 500; color: var(--text); width: 30%; }
+.uses tbody th { font-weight: 500; color: var(--text); width: 40%; }
 .uses td { color: var(--text-3); }
-.uses td:nth-child(2) { width: 24%; }
+.uses td:nth-child(2) { width: 22%; white-space: nowrap; }
+@media (max-width: 900px) {
+  .flowx-steps { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .flowx-steps > li + li::before { content: "\2193"; left: 16px; top: -24px; transform: none; }
+  .flowx-out { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+}
 @media (max-width: 640px) {
-  .batch-rows > li { grid-template-columns: minmax(0, 1fr); }
-  .batch-q, .batch-rows > li { padding-left: 16px; padding-right: 16px; }
+  .flowx-steps { padding: 16px; }
   .uses thead { display: none; }
   .uses tr { display: grid; gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--line); }
-  .uses th, .uses td { width: auto !important; padding: 0; border: 0; }
+  .uses th, .uses td { width: auto !important; padding: 0; border: 0; white-space: normal !important; }
 }

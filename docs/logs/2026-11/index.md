@@ -1,6 +1,6 @@
 # November 2026
 
-* **Change**: [Add a uses section to the landing page](30-add-uses-section.md) - Batch-answer diagram, three rules for reading the numbers, and a jobs-to-tools table on the landing page.
+* **Change**: [Add a uses section to the landing page](30-add-uses-section.md) - A flow from an agent's fork to act or ask, and a table of agent moments mapped to tools, on the landing page.
 * **Feature**: [Configure media modalities, local root opt-out, and capability-aware schemas](29-configurable-media-modalities-and-local-opt-out.md) - Added `media_modalities` (`WHAT_IF_MEDIA_MODALITIES`), `media_roots` opt-out (`[]`/`none`), runtime enforcement, capability-aware MCP schemas/instructions, and `list_deciders.media`.
 * **Fix**: [Accept JSON-encoded map and array arguments in MCP tools](29-accept-stringified-mcp-containers.md) - Unwrapped valid JSON-stringified map and array arguments (`questions`, `items`, `scenarios`, `media`, `documents`) in MCP handlers, improved malformed-string diagnostics, and clarified schema descriptions.
 * **Docs**: [Tighten bundled skill and server instructions media guidance](29-refine-bundled-skill-and-instructions.md) - Updated `skills/what-if/SKILL.md`, `ServerInstructions`, and `decide` tool description for out-of-band media modes, unprovided path discipline, question/batch rules, and missing-modality fallbacks.

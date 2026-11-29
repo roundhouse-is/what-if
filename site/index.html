@@ -180,46 +180,34 @@
 </section>
 
 <section id="uses" class="band wrap" aria-labelledby="h-uses">
-  <h2 id="h-uses">What would I use it for?</h2>
-  <p class="sub">Any time an agent or a script needs a yes, a pick or a score it can act on, and needs to know when to hand over to a person.</p>
+  <h2 id="h-uses">Where it sits in your agent's work.</h2>
+  <p class="sub">Your agent works as usual. When it reaches a yes or no, a pick or a ranking, it calls what-if instead of guessing, then acts or asks you.</p>
 
-  <figure class="batch" aria-labelledby="batch-cap">
-    <div class="batch-q"><span class="batch-k">Question</span><span class="batch-qt">Does the sender need an answer today?</span><span class="batch-type">noul</span></div>
-    <ol class="batch-rows">
-      <li>
-        <p class="batch-in"><span class="batch-id">A</span>Payouts have failed for three days.</p>
-        <div class="batch-out"><div class="p is-pick"><span>yes</span><span class="p-bar" aria-hidden="true"><i class="w96"></i></span><span class="p-v">0.96</span></div><span class="st st-ok">Act</span></div>
-      </li>
-      <li>
-        <p class="batch-in"><span class="batch-id">B</span>How do I change my profile picture?</p>
-        <div class="batch-out"><div class="p is-pick"><span>no</span><span class="p-bar" aria-hidden="true"><i class="w97"></i></span><span class="p-v">0.97</span></div><span class="st st-ok">Act</span></div>
-      </li>
-      <li class="is-unsure">
-        <p class="batch-in"><span class="batch-id">C</span>The total on last month's invoice looks odd.</p>
-        <div class="batch-out"><div class="p is-pick"><span>yes</span><span class="p-bar" aria-hidden="true"><i class="w58"></i></span><span class="p-v">0.58</span></div><span class="st st-warn">Uncertain: a person reads it</span></div>
+  <figure class="flowx" aria-labelledby="flowx-cap">
+    <ol class="flowx-steps">
+      <li class="flowx-step"><span class="flowx-k">1 · Your agent</span><span class="flowx-t">Reviews PR #412</span><span class="flowx-d">In any MCP client, with the what-if tools and skill loaded</span></li>
+      <li class="flowx-step"><span class="flowx-k">2 · Reaches a fork</span><span class="flowx-t">"Safe to merge?"</span><span class="flowx-d">Passes the diff and <code>artifacts/trace.png</code> by path</span></li>
+      <li class="flowx-step flowx-us"><span class="flowx-k">3 · what-if</span><span class="flowx-t"><code>decide</code>, one pass</span><span class="flowx-d">Checks the path, encodes the image, asks your model, adds a confidence</span></li>
+      <li class="flowx-out">
+        <div class="flowx-step"><span class="flowx-k"><span class="st st-ok">Confident</span></span><span class="flowx-t">It merges</span><span class="flowx-d mono">safe_to_merge 0.94</span></div>
+        <div class="flowx-step flowx-warn"><span class="flowx-k"><span class="st st-warn">Uncertain</span></span><span class="flowx-t">It asks you</span><span class="flowx-d mono">0.58, odds attached</span></div>
       </li>
     </ol>
-    <figcaption id="batch-cap" class="fig-cap">Three messages, one question, one call. Example values.</figcaption>
+    <figcaption id="flowx-cap" class="fig-cap">The image never enters the agent's context. Example values.</figcaption>
   </figure>
 
-  <ul class="rules">
-    <li><strong>The number is how sure the model is.</strong> It is not a grade of the item.</li>
-    <li><strong>Uncertain means a person looks.</strong> Below your floor, what-if flags the answer instead of guessing, and keeps the raw odds.</li>
-    <li><strong>It sorts; you decide.</strong> Keep decisions about people, money and contracts with a person.</li>
-  </ul>
-
   <table class="uses">
-    <caption class="vh">When what-if helps</caption>
-    <thead><tr><th scope="col">I want to</th><th scope="col">Ask</th><th scope="col">For example</th></tr></thead>
+    <caption class="vh">Moments in an agent's work where what-if helps</caption>
+    <thead><tr><th scope="col">Your agent is</th><th scope="col">It calls</th><th scope="col">Then</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Check before an agent acts</th><td><code>decide</code>, yes or no</td><td>"Is this answer backed by the sources?" "Is this command safe to run?"</td></tr>
-      <tr><th scope="row">Sort incoming work</th><td><code>decide</code>, pick one</td><td>"Which team: billing, technical or other?" "Is it urgent?"</td></tr>
-      <tr><th scope="row">Screen a list</th><td><code>decide</code>, many items at once</td><td>"Does each vendor meet the policy?" "How well does it fit, 0 to 1?"</td></tr>
-      <tr><th scope="row">Check a file</th><td><code>decide</code> with a path</td><td>"Does this screenshot show an error?" "Does the call mention a refund?"</td></tr>
-      <tr><th scope="row">Read the best sources first</th><td><code>rerank</code></td><td>The three runbooks that best match a failed payout</td></tr>
-      <tr><th scope="row">Compare options</th><td><code>what_if</code></td><td>"Hold the canary or promote it": which answer flips?</td></tr>
+      <tr><th scope="row">About to merge a change, with a diff and a screenshot</th><td><code>decide</code> with a path</td><td>Merges, or asks you</td></tr>
+      <tr><th scope="row">Working through 50 new messages</th><td><code>decide</code>, one batch</td><td>Routes each to a team; the unsure ones come to you</td></tr>
+      <tr><th scope="row">About to read docs to answer a question</th><td><code>rerank</code></td><td>Reads only the best three, so it spends fewer tokens</td></tr>
+      <tr><th scope="row">Choosing between two rollout plans</th><td><code>what_if</code></td><td>Goes ahead if no answer flips; flags it if one does</td></tr>
+      <tr><th scope="row">Checking a call recording or a PDF</th><td><code>decide</code> with a path</td><td>Acts on the answer without the file in its context</td></tr>
     </tbody>
   </table>
+  <p class="code-foot muted">The bundled skill teaches the agent to ask closed questions and to stop when an answer is uncertain. Decisions about people, money and contracts stay with a person.</p>
 </section>
 
 <section id="why" class="band wrap" aria-labelledby="h-why">
