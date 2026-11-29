@@ -1,0 +1,28 @@
+# Build & release artifacts
+bin/
+dist/
+coverage.out
+
+# Site build output
+site/dist/
+site/build/
+site/node_modules/
+
+# Local scratch & caches (never committed)
+.scratch/
+.worktrees/
+
+# Harness-specific drops (keep repository harness-neutral)
+.claude/
+.gemini/
+.cursor/
+.aider*
+CLAUDE.md
+AGENTS.local.md
+skills/system/
+
+# OS & editor files
+.DS_Store
+*.swp
+*.swo
+*~
