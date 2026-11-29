@@ -269,3 +269,23 @@ func TestDialectsOpenRouterAndLiquid(t *testing.T) {
 		}
 	}
 }
+
+func TestParseOpenAIModelsCapsFiltering(t *testing.T) {
+	topCaps := []byte(`{"object":"list","data":[{"id":"chat-only","caps":{"decision":false}},{"id":"clef-flash","caps":{"decision":true}}]}`)
+	models, err := parseOpenAIModels(topCaps)
+	if err != nil {
+		t.Fatalf("parseOpenAIModels(topCaps): %v", err)
+	}
+	if len(models) != 1 || models[0].ID != "clef-flash" {
+		t.Fatalf("expected only clef-flash via top-level caps.decision, got %+v", models)
+	}
+
+	noneDecision := []byte(`{"object":"list","data":[{"id":"gpt-chat","caps":{"decision":false}},{"id":"other-chat","capabilities":["chat"]}]}`)
+	filtered, err := parseOpenAIModels(noneDecision)
+	if err != nil {
+		t.Fatalf("parseOpenAIModels(noneDecision): %v", err)
+	}
+	if len(filtered) != 0 {
+		t.Fatalf("expected chat-only models excluded when metadata exists, got %+v", filtered)
+	}
+}

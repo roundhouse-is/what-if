@@ -136,4 +136,9 @@ func TestLoaderSizeAndTranscode(t *testing.T) {
 	if _, err := loader.LoadAll(context.Background(), []Input{{Path: "big.png"}}); err == nil {
 		t.Fatal("expected oversized media error")
 	}
+
+	// UTF-16 LE BOM must not falsely sniff as MP3.
+	if _, _, ok := Sniff([]byte{0xFF, 0xFE, 0x41, 0x00}); ok {
+		t.Fatal("UTF-16 LE BOM should not sniff as supported audio")
+	}
 }

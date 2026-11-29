@@ -49,11 +49,14 @@ func parseOpenAIModels(body []byte) ([]ModelInfo, error) {
 			ID           string   `json:"id"`
 			OwnedBy      string   `json:"owned_by"`
 			Capabilities []string `json:"capabilities"`
-			Roundhouse   *struct {
+			Caps         *struct {
+				Decision *bool `json:"decision"`
+			} `json:"caps"`
+			Roundhouse *struct {
 				State      string   `json:"state"`
 				Modalities []string `json:"modalities"`
 				Caps       *struct {
-					Decision bool `json:"decision"`
+					Decision *bool `json:"decision"`
 				} `json:"caps"`
 			} `json:"roundhouse"`
 		} `json:"data"`
@@ -62,7 +65,7 @@ func parseOpenAIModels(body []byte) ([]ModelInfo, error) {
 		return nil, err
 	}
 
-	hasAnyDecisionMarker := false
+	hasMetadata := false
 	parsed := make([]ModelInfo, 0, len(raw.Data))
 	for _, entry := range raw.Data {
 		info := ModelInfo{
@@ -70,22 +73,32 @@ func parseOpenAIModels(body []byte) ([]ModelInfo, error) {
 			OwnedBy:      entry.OwnedBy,
 			Capabilities: entry.Capabilities,
 		}
-		if slices.Contains(entry.Capabilities, "systemone") || slices.Contains(entry.Capabilities, "decision") {
-			info.Decision = true
-			hasAnyDecisionMarker = true
+		if len(entry.Capabilities) > 0 {
+			hasMetadata = true
+			if slices.Contains(entry.Capabilities, "systemone") || slices.Contains(entry.Capabilities, "decision") {
+				info.Decision = true
+			}
+		}
+		if entry.Caps != nil && entry.Caps.Decision != nil {
+			hasMetadata = true
+			if *entry.Caps.Decision {
+				info.Decision = true
+			}
 		}
 		if entry.Roundhouse != nil {
 			info.State = entry.Roundhouse.State
 			info.Modalities = entry.Roundhouse.Modalities
-			if entry.Roundhouse.Caps != nil && entry.Roundhouse.Caps.Decision {
-				info.Decision = true
-				hasAnyDecisionMarker = true
+			if entry.Roundhouse.Caps != nil && entry.Roundhouse.Caps.Decision != nil {
+				hasMetadata = true
+				if *entry.Roundhouse.Caps.Decision {
+					info.Decision = true
+				}
 			}
 		}
 		parsed = append(parsed, info)
 	}
 
-	if !hasAnyDecisionMarker {
+	if !hasMetadata {
 		for i := range parsed {
 			parsed[i].Decision = true
 		}

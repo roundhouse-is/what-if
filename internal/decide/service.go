@@ -100,7 +100,7 @@ func (s *Service) Decide(ctx context.Context, req DecideRequest) (*DecideResult,
 }
 
 func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideResult, error) {
-	if (!req.HasState || req.State == nil) && len(req.Media) == 0 {
+	if !req.HasState && len(req.Media) == 0 {
 		return DecideResult{}, errors.New("either state, media, or items must be provided")
 	}
 
@@ -282,6 +282,9 @@ func (s *Service) Rerank(ctx context.Context, query string, docs []string, topN 
 	}
 	if len(docs) == 0 {
 		return wire.RerankReply{}, errors.New("documents must contain at least 1 entry")
+	}
+	if topN != nil && *topN <= 0 {
+		return wire.RerankReply{}, errors.New("top_n must be >= 1")
 	}
 	target, err := s.Cfg.ResolveTarget(model, false)
 	if err != nil {

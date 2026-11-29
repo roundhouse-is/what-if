@@ -195,4 +195,21 @@ func TestWhatIfFlipAndDeltaAndOmniAutoTier(t *testing.T) {
 	if routeComp.Flipped == nil || !*routeComp.Flipped {
 		t.Fatal("expected choice flip between scenarios")
 	}
+
+	// Explicit state: null is permitted when HasState is true.
+	qsNull := wire.NewOrderedMap[wire.Question]()
+	qsNull.Set("ok", wire.Question{Type: "noul", Instructions: "Valid null state check?"})
+	nullRes, _, err := svc.Decide(context.Background(), DecideRequest{
+		State:     nil,
+		HasState:  true,
+		Questions: qsNull,
+	})
+	if err != nil || nullRes == nil {
+		t.Fatalf("expected explicit null state to succeed, got err=%v", err)
+	}
+
+	zeroTop := 0
+	if _, err := svc.Rerank(context.Background(), "q", []string{"doc"}, &zeroTop, false, ""); err == nil {
+		t.Fatal("expected error for top_n <= 0")
+	}
 }

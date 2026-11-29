@@ -81,6 +81,7 @@ type Config struct {
 	ServerToken     string                `toml:"server_token"`
 	ServerTokenEnv  string                `toml:"server_token_env"`
 	ServerTokenFile string                `toml:"server_token_file"`
+	ModelOverride   string                `toml:"-"`
 	Tiers           map[string]TierConfig `toml:"tiers"`
 }
 
@@ -379,6 +380,9 @@ func (c Config) ConfiguredTierNames() []string {
 // ResolveTarget selects the upstream model, endpoint, wire, and threshold for a request.
 func (c Config) ResolveTarget(requestedModel string, hasAudioOrVideo bool) (ResolvedTarget, error) {
 	req := strings.TrimSpace(requestedModel)
+	if req == "" && c.ModelOverride != "" {
+		req = strings.TrimSpace(c.ModelOverride)
+	}
 
 	resolveTier := func(name string) (ResolvedTarget, bool) {
 		tc, ok := c.Tiers[name]
@@ -497,6 +501,38 @@ func (c Config) Redacted() map[string]any {
 		"server_token_set": c.ServerToken != "",
 		"tiers":            tiers,
 	}
+}
+
+// SanitizeError formats err while replacing configured credentials with [REDACTED].
+func (c Config) SanitizeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	for _, secret := range c.collectSecrets() {
+		msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
+	}
+	return msg
+}
+
+func (c Config) collectSecrets() []string {
+	var out []string
+	seen := make(map[string]struct{})
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	add(c.APIKey)
+	add(c.ServerToken)
+	for _, tc := range c.Tiers {
+		add(tc.APIKey)
+	}
+	return out
 }
 
 func firstNonEmpty(a, b string) string {
