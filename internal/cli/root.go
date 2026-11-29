@@ -240,7 +240,17 @@ func (qf questionFlags) build() (*wire.OrderedMap[wire.Question], error) {
 		}
 		crit := wire.NewOrderedMap[any]()
 		for _, opt := range list {
-			crit.Set(opt, nil)
+			key, desc, hasDesc := strings.Cut(opt, ":")
+			key = strings.TrimSpace(key)
+			desc = strings.TrimSpace(desc)
+			if key == "" {
+				return nil, fmt.Errorf("--choice %q: empty option key", spec)
+			}
+			if hasDesc && desc != "" {
+				crit.Set(key, desc)
+			} else {
+				crit.Set(key, nil)
+			}
 		}
 		qs.Set(id, wire.Question{
 			Type:           "choice",

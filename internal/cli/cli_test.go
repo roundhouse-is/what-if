@@ -136,11 +136,11 @@ func TestCLIAskCompareRerankModelsDoctor(t *testing.T) {
 		t.Fatalf("ask confident failed: err=%v out=%s", err, okOut)
 	}
 
-	// 5. compare detects flip.
+	// 5. compare detects flip and parses key:desc choice criteria.
 	cmpOut, err := run("compare", "--base-state", `{"mode":"good"}`,
 		"--scenario", `a={"patch":{"mode":"good"}}`,
 		"--scenario", `b={"patch":{"mode":"broken"}}`,
-		"--choice", "verdict=Outcome|pass,fail",
+		"--choice", "verdict=Outcome|pass:Looks safe,fail:Broken flow",
 		"--json")
 	if err != nil || !strings.Contains(cmpOut, `"flipped": true`) {
 		t.Fatalf("compare failed: err=%v out=%s", err, cmpOut)
