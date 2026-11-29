@@ -9,9 +9,12 @@ Thank you for contributing to `what-if`.
 3. Run the verification suite before opening a pull request:
 
 ```bash
-make check        # format check, go vet, tidy check, short tests, OKF docs validation
-make check/race   # full race-detector test suite + OKF docs validation
-make site/build   # render OKF docs and assemble static site into site/dist/
+make hooks/install # install pre-commit and commit-msg git hooks
+make hooks/run     # run all pre-commit hooks across the repository
+make lint/fix      # run golangci-lint with autofixes
+make check         # format check, go vet, tidy check, golangci-lint, short tests, OKF docs validation
+make check/race    # full race-detector test suite + lint + OKF docs validation
+make site/build    # render OKF docs and assemble static site into site/dist/
 ```
 
 ## Code standards

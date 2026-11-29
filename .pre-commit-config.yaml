@@ -1,0 +1,88 @@
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: check-case-conflict
+      - id: check-symlinks
+      - id: detect-private-key
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: v4.4.0
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]
+
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: gofmt autofix
+        entry: make --no-print-directory fmt
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: golangci-lint
+        name: golangci-lint autofix
+        entry: make --no-print-directory lint/fix
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: go-vet
+        name: go vet (including integration tag)
+        entry: make --no-print-directory vet
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: go-mod-tidy
+        name: go mod tidy diff
+        entry: make --no-print-directory tidy/check
+        language: system
+        files: '(\.go$|^go\.(mod|sum)$)'
+        pass_filenames: false
+      - id: okf-validate
+        name: OKF v0.2 bundle (okfcli/okf)
+        entry: make --no-print-directory docs/check
+        language: system
+        files: '^docs/'
+        pass_filenames: false
+      - id: no-em-dash
+        name: reject em-dashes and en-dashes
+        entry: '\xe2\x80[\x93\x94]'
+        language: pygrep
+        types: [text]
+      - id: no-em-dash-msg
+        name: reject em-dashes and en-dashes in commit messages
+        entry: '\xe2\x80[\x93\x94]'
+        language: pygrep
+        stages: [commit-msg]
+      - id: no-absolute-home
+        name: reject absolute home paths
+        entry: '(/home/|/Users/|/root/)[A-Za-z][A-Za-z0-9_.-]*'
+        language: pygrep
+        types: [text]
+        # media_test.go carries a synthetic Windows file:///C:/Users/alice/... URI fixture.
+        exclude: '^(\.pre-commit-config\.yaml|internal/media/media_test\.go)$'
+      - id: no-absolute-home-msg
+        name: reject absolute home paths in commit messages
+        entry: '(/home/|/Users/|/root/)[A-Za-z][A-Za-z0-9_.-]*'
+        language: pygrep
+        stages: [commit-msg]
+      - id: no-ai-trailers
+        name: reject AI attribution commit trailers
+        entry: '^(Co-Authored-By|Generated-By|Assisted-By): '
+        args: [-i]
+        language: pygrep
+        stages: [commit-msg]

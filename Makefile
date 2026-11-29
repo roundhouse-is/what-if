@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: build clean check check/race docs/check docs/render fmt fmt/check help image image/omni lint site/brand site/build site/clean site/serve test test/oauth test/race tidy/check vet
+.PHONY: build check check/race clean docs/check docs/render fmt fmt/check help hooks/install hooks/run image image/omni lint lint/fix site/brand site/build site/clean site/serve test test/oauth test/race tidy tidy/check vet
 
 MODULE     := github.com/roundhouse-is/what-if
 VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -10,6 +10,7 @@ LDFLAGS    := -s -w -X $(MODULE)/internal/version.Version=$(VERSION) -X $(MODULE
 
 PODMAN     ?= podman
 GO_IMAGE   ?= docker.io/library/golang:1.26
+LINT_IMAGE ?= docker.io/golangci/golangci-lint:v2.15.0
 # The docs renderer, okf-wiki v1.3.0. With podman, the pinned image renders. Without it, as on a
 # Cloudflare build image, the same release is downloaded to site/.toolchain and verified first.
 OKF_IMAGE  ?= ghcr.io/abn/okf-wiki@sha256:93a098546a9abb14dcd4e01cc778317e5ef7dfdbd41e16c910e371a1c1068d1a
@@ -25,6 +26,7 @@ OAUTH_PORT     ?= 18080
 SITE_PORT      ?= 8791
 
 HOST_GO    := $(shell command -v go 2>/dev/null)
+HOST_LINT  := $(shell command -v golangci-lint 2>/dev/null)
 HOST_OKF   := $(shell command -v okf 2>/dev/null || ([ -x "$(HOME)/.local/bin/okf" ] && echo "$(HOME)/.local/bin/okf"))
 
 OKF_ARCH := $(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(shell uname -m)))
@@ -58,6 +60,17 @@ GO      := $(HOST_GO)
 GOFMT   := gofmt
 endif
 
+ifeq ($(strip $(HOST_LINT)),)
+LINT_PREP := mkdir -p .scratch/gocache .scratch/gomodcache .scratch/golangci-cache
+LINT      := $(PODMAN) run --rm --memory=4g --memory-swap=4g --cpus=4 --pids-limit=256 \
+	-v "$(CURDIR):/src:Z" -w /src \
+	-e GOCACHE=/src/.scratch/gocache -e GOMODCACHE=/src/.scratch/gomodcache -e GOLANGCI_LINT_CACHE=/src/.scratch/golangci-cache \
+	$(LINT_IMAGE) golangci-lint
+else
+LINT_PREP := @true
+LINT      := $(HOST_LINT)
+endif
+
 GO_SRC     := $(wildcard *.go cmd internal skills)
 
 ##@ Build & Quality
@@ -82,16 +95,21 @@ vet: ## Run go vet
 	$(GO_PREP)
 	$(GO) vet -tags=integration ./...
 
+tidy: ## Tidy go.mod and go.sum
+	$(GO_PREP)
+	$(GO) mod tidy
+
 tidy/check: ## Fail if go.mod/go.sum are not tidy
 	$(GO_PREP)
 	$(GO) mod tidy -diff
 
-lint: ## Run golangci-lint if installed on host
-	@if command -v golangci-lint >/dev/null 2>&1; then \
-		golangci-lint run ./...; \
-	else \
-		echo "WARNING: golangci-lint not installed; skipping lint"; \
-	fi
+lint: ## Run golangci-lint
+	$(LINT_PREP)
+	$(LINT) run ./...
+
+lint/fix: ## Run golangci-lint with autofix
+	$(LINT_PREP)
+	$(LINT) run --fix ./...
 
 test: ## Run fast unit tests (-short)
 	$(GO_PREP)
@@ -141,9 +159,17 @@ test/oauth: ## Run OAuth 2.1 integration tests against a standalone Keycloak con
 			$(GO_IMAGE) go test -tags=integration -race -count=1 -v -run TestKeycloakOAuthIntegration ./internal/mcpserver/...; \
 	fi
 
-check: fmt/check vet tidy/check test docs/check ## Run format, vet, tidy, fast tests, and OKF validation
+check: fmt/check vet tidy/check lint test docs/check ## Run format, vet, tidy, lint, fast tests, and OKF validation
 
-check/race: fmt/check vet tidy/check test/race docs/check ## Run format, vet, tidy, race tests, and OKF validation
+check/race: fmt/check vet tidy/check lint test/race docs/check ## Run format, vet, tidy, lint, race tests, and OKF validation
+
+hooks/install: ## Install pre-commit and commit-msg git hooks
+	@command -v pre-commit >/dev/null 2>&1 || { printf 'error: pre-commit not found in PATH\n'; exit 1; }
+	pre-commit install
+
+hooks/run: ## Run all pre-commit hooks across the repository
+	@command -v pre-commit >/dev/null 2>&1 || { printf 'error: pre-commit not found in PATH\n'; exit 1; }
+	pre-commit run --all-files
 
 clean: ## Remove build artifacts and scratch caches
 	rm -rf bin/ dist/ coverage.out .scratch/
