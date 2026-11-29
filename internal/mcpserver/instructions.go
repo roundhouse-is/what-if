@@ -38,5 +38,6 @@ func ServerInstructions(cfg config.Config) string {
 	if cfg.LockTiers {
 		b.WriteString(" Tier locking is active: raw model IDs are rejected.")
 	}
+	b.WriteString("\n- Full decision playbook skill: read skill://what-if/SKILL.md via skills/list or resources/read.")
 	return b.String()
 }

@@ -25,7 +25,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: |
-          out="$(gofmt -l -s cmd internal)"
+          out="$(gofmt -l -s cmd internal skills)"
           test -z "$out" || { echo "Unformatted files:"; echo "$out"; exit 1; }
 
   vet:

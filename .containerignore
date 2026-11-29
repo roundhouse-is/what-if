@@ -6,7 +6,8 @@ bin/
 dist/
 docs/
 site/
-skills/
 *.md
+!skills/
+!skills/**/*.md
 coverage.out
 .DS_Store

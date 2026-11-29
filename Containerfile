@@ -17,6 +17,7 @@ RUN go mod download
 
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
+COPY skills/ ./skills/
 
 RUN GOARCH="${TARGETARCH:-$(go env GOARCH)}" CGO_ENABLED=0 GOOS="${TARGETOS}" \
     go build -trimpath \

@@ -33,7 +33,7 @@ GO      := $(HOST_GO)
 GOFMT   := gofmt
 endif
 
-GO_SRC     := $(wildcard *.go cmd internal)
+GO_SRC     := $(wildcard *.go cmd internal skills)
 
 ##@ Build & Quality
 
