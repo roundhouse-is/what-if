@@ -50,18 +50,18 @@ func newRerankCmd(flags *PersistentFlags) *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "model=%s  hits=%d\n", res.Model, len(res.Results))
+			_, _ = fmt.Fprintf(out, "model=%s  hits=%d\n", res.Model, len(res.Results))
 			tw := newTabWriter(out)
 			if returnDocs {
-				fmt.Fprintln(tw, "RANK\tINDEX\tSCORE\tDOCUMENT")
+				_, _ = fmt.Fprintln(tw, "RANK\tINDEX\tSCORE\tDOCUMENT")
 			} else {
-				fmt.Fprintln(tw, "RANK\tINDEX\tSCORE")
+				_, _ = fmt.Fprintln(tw, "RANK\tINDEX\tSCORE")
 			}
 			for i, hit := range res.Results {
 				if returnDocs {
-					fmt.Fprintf(tw, "%d\t%d\t%.4f\t%s\n", i+1, hit.Index, hit.RelevanceScore, hit.Document)
+					_, _ = fmt.Fprintf(tw, "%d\t%d\t%.4f\t%s\n", i+1, hit.Index, hit.RelevanceScore, hit.Document)
 				} else {
-					fmt.Fprintf(tw, "%d\t%d\t%.4f\n", i+1, hit.Index, hit.RelevanceScore)
+					_, _ = fmt.Fprintf(tw, "%d\t%d\t%.4f\n", i+1, hit.Index, hit.RelevanceScore)
 				}
 			}
 			_ = tw.Flush()

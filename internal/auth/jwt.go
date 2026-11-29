@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"crypto"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -251,20 +250,16 @@ func parseJWK(j rawJWK) (jwkEntry, bool) {
 
 	case "EC":
 		var coordLen int
-		var curve ecdh.Curve
 		var ellCurve elliptic.Curve
 		switch j.Crv {
 		case "P-256":
 			coordLen = 32
-			curve = ecdh.P256()
 			ellCurve = elliptic.P256()
 		case "P-384":
 			coordLen = 48
-			curve = ecdh.P384()
 			ellCurve = elliptic.P384()
 		case "P-521":
 			coordLen = 66
-			curve = ecdh.P521()
 			ellCurve = elliptic.P521()
 		default:
 			return jwkEntry{}, false
@@ -281,17 +276,14 @@ func parseJWK(j rawJWK) (jwkEntry, bool) {
 		uncompressed[0] = 0x04
 		copy(uncompressed[1+coordLen-len(xb):1+coordLen], xb)
 		copy(uncompressed[1+2*coordLen-len(yb):], yb)
-		if _, err := curve.NewPublicKey(uncompressed); err != nil {
+		pub, err := ecdsa.ParseUncompressedPublicKey(ellCurve, uncompressed)
+		if err != nil {
 			return jwkEntry{}, false
 		}
 		return jwkEntry{
 			kid: j.Kid,
 			alg: j.Alg,
-			pub: &ecdsa.PublicKey{
-				Curve: ellCurve,
-				X:     new(big.Int).SetBytes(xb),
-				Y:     new(big.Int).SetBytes(yb),
-			},
+			pub: pub,
 		}, true
 
 	case "OKP":

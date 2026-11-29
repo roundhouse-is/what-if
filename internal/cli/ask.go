@@ -92,16 +92,16 @@ func renderAskTable(cmd *cobra.Command, res *decide.DecideResult) {
 	if tier == "" {
 		tier = "-"
 	}
-	fmt.Fprintf(out, "model=%s  tier=%s  calibrated=%t\n", res.Model, tier, res.Calibrated)
+	_, _ = fmt.Fprintf(out, "model=%s  tier=%s  calibrated=%t\n", res.Model, tier, res.Calibrated)
 	tw := newTabWriter(out)
-	fmt.Fprintln(tw, "ID\tTYPE\tANSWER\tCONFIDENCE\tUNCERTAIN")
+	_, _ = fmt.Fprintln(tw, "ID\tTYPE\tANSWER\tCONFIDENCE\tUNCERTAIN")
 	for _, e := range res.Answers.Entries {
 		a := e.Value
 		conf := "-"
 		if a.Confidence != nil {
 			conf = fmt.Sprintf("%.3f", *a.Confidence)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\n", e.Key, a.Type, formatAnswerSummary(a), conf, a.Uncertain)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\n", e.Key, a.Type, formatAnswerSummary(a), conf, a.Uncertain)
 	}
 	_ = tw.Flush()
 }

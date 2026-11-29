@@ -14,7 +14,7 @@ func newVersionCmd() *cobra.Command {
 		Short: "Print build version, commit, and timestamp",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
-			fmt.Fprintln(cmd.OutOrStdout(), version.String())
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), version.String())
 		},
 	}
 }

@@ -126,8 +126,11 @@ func TestMCPInMemoryEndToEnd(t *testing.T) {
 	ct, st := mcp.NewInMemoryTransports()
 	svc := decide.NewService(cfg)
 	srv := New(svc)
-	serverDone := make(chan error, 1)
-	go func() { serverDone <- srv.Run(ctx, st) }()
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		_ = srv.Run(ctx, st)
+	}()
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
 	session, err := client.Connect(ctx, ct, nil)

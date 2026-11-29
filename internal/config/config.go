@@ -49,7 +49,7 @@ func (d *Duration) UnmarshalText(text []byte) error {
 
 // MarshalText implements encoding.TextMarshaler.
 func (d Duration) MarshalText() ([]byte, error) {
-	return []byte(d.Duration.String()), nil
+	return []byte(d.String()), nil
 }
 
 // TierConfig configures one semantic model tier (fast, accurate, or omni).
@@ -738,7 +738,7 @@ func (c Config) Redacted() map[string]any {
 		"max_media_count":  c.MaxMediaCount,
 		"max_items":        c.MaxItems,
 		"max_parallel":     c.MaxParallel,
-		"timeout":          c.Timeout.Duration.String(),
+		"timeout":          c.Timeout.String(),
 		"ffmpeg_path":      c.FFmpegPath,
 		"server_token_set": c.ServerToken != "",
 		"auth": map[string]any{
@@ -754,9 +754,9 @@ func (c Config) Redacted() map[string]any {
 			"audience":                  c.Auth.Audience,
 			"required_scopes":           c.Auth.RequiredScopes,
 			"scopes_supported":          c.Auth.ScopesSupported,
-			"clock_skew":                c.Auth.ClockSkew.Duration.String(),
-			"jwks_cache_ttl":            c.Auth.JWKSCacheTTL.Duration.String(),
-			"introspection_cache_ttl":   c.Auth.IntrospectionCacheTTL.Duration.String(),
+			"clock_skew":                c.Auth.ClockSkew.String(),
+			"jwks_cache_ttl":            c.Auth.JWKSCacheTTL.String(),
+			"introspection_cache_ttl":   c.Auth.IntrospectionCacheTTL.String(),
 			"allow_missing_expiration":  c.Auth.AllowMissingExpiration,
 			"passthrough":               c.Auth.Passthrough,
 			"passthrough_header":        c.Auth.EffectivePassthroughHeader(strings.TrimSpace(c.ServerToken) != "" || c.Auth.OAuthEnabled()),

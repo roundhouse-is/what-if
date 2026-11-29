@@ -29,8 +29,11 @@ func TestBundledSkillOverMCP(t *testing.T) {
 
 	ct, st := mcp.NewInMemoryTransports()
 	srv := New(decide.NewService(cfg))
-	serverDone := make(chan error, 1)
-	go func() { serverDone <- srv.Run(ctx, st) }()
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		_ = srv.Run(ctx, st)
+	}()
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "skill-test", Version: "1.0.0"}, nil)
 	if err := mcp.AddSendingCustomMethod[*ListSkillsParams, *ListSkillsResult](client, "skills/list"); err != nil {

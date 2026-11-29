@@ -45,9 +45,9 @@ func newDoctorCmd(flags *PersistentFlags) *cobra.Command {
 				}
 			} else {
 				tw := newTabWriter(cmd.OutOrStdout())
-				fmt.Fprintln(tw, "CHECK\tSTATUS\tDETAIL")
+				_, _ = fmt.Fprintln(tw, "CHECK\tSTATUS\tDETAIL")
 				for _, c := range report.Checks {
-					fmt.Fprintf(tw, "%s\t%s\t%s\n", c.Name, c.Status, c.Detail)
+					_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", c.Name, c.Status, c.Detail)
 				}
 				_ = tw.Flush()
 			}

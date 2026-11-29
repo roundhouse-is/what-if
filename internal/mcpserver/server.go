@@ -22,9 +22,7 @@ const maxRerankDocuments = 256
 // New constructs an MCP server exposing decide, what_if, rerank, list_deciders,
 // and the bundled what-if skill over the io.modelcontextprotocol/skills extension.
 func New(svc *decide.Service) *mcp.Server {
-	caps := &mcp.ServerCapabilities{
-		Logging: &mcp.LoggingCapabilities{},
-	}
+	caps := &mcp.ServerCapabilities{}
 	caps.AddExtension(SkillsExtensionID, map[string]any{
 		"directoryRead": true,
 	})

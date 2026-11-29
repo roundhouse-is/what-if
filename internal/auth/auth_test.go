@@ -44,25 +44,19 @@ func makeRSAJWK(kid, alg string, pub *rsa.PublicKey) map[string]any {
 	}
 }
 
-func padCoord(v *big.Int, size int) []byte {
-	raw := v.Bytes()
-	if len(raw) >= size {
-		return raw
-	}
-	out := make([]byte, size)
-	copy(out[size-len(raw):], raw)
-	return out
-}
-
 func makeECJWK(kid, alg, crv string, size int, pub *ecdsa.PublicKey) map[string]any {
+	raw, err := pub.Bytes()
+	if err != nil || len(raw) != 1+2*size {
+		panic("invalid EC public key bytes")
+	}
 	return map[string]any{
 		"kty": "EC",
 		"use": "sig",
 		"alg": alg,
 		"kid": kid,
 		"crv": crv,
-		"x":   b64url(padCoord(pub.X, size)),
-		"y":   b64url(padCoord(pub.Y, size)),
+		"x":   b64url(raw[1 : 1+size]),
+		"y":   b64url(raw[1+size : 1+2*size]),
 	}
 }
 

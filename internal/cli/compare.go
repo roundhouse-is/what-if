@@ -139,7 +139,7 @@ func isScenarioWrapperObject(m map[string]any) bool {
 func renderCompareTable(cmd *cobra.Command, res decide.WhatIfResult) {
 	out := cmd.OutOrStdout()
 	tw := newTabWriter(out)
-	fmt.Fprintln(tw, "QUESTION\tTYPE\tSUMMARY\tDETAIL")
+	_, _ = fmt.Fprintln(tw, "QUESTION\tTYPE\tSUMMARY\tDETAIL")
 	for _, e := range res.Comparison.Entries {
 		c := e.Value
 		switch c.Type {
@@ -158,13 +158,13 @@ func renderCompareTable(cmd *cobra.Command, res decide.WhatIfResult) {
 			if c.MinMargin != nil {
 				margin = fmt.Sprintf("min_margin=%.3f", *c.MinMargin)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\tflipped=%t %s\n", e.Key, c.Type, strings.Join(picks, ", "), flipped, margin)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\tflipped=%t %s\n", e.Key, c.Type, strings.Join(picks, ", "), flipped, margin)
 		default:
 			delta := "-"
 			if c.MaxDelta != nil {
 				delta = fmt.Sprintf("max_delta=%.3f", *c.MaxDelta)
 			}
-			fmt.Fprintf(tw, "%s\t%s\trank=[%s]\t%s\n", e.Key, c.Type, strings.Join(c.Ranking, " > "), delta)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\trank=[%s]\t%s\n", e.Key, c.Type, strings.Join(c.Ranking, " > "), delta)
 		}
 	}
 	_ = tw.Flush()

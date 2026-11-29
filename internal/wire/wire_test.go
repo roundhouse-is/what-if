@@ -15,8 +15,6 @@ import (
 	"github.com/roundhouse-is/what-if/internal/media"
 )
 
-func floatPtr(v float64) *float64 { return &v }
-
 func TestZeroRoundhouseRequestHeadersAndSystemOneRoundTrip(t *testing.T) {
 	var seenAuth string
 	var seenHeaders http.Header

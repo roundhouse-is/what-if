@@ -29,26 +29,26 @@ func newModelsCmd(flags *PersistentFlags) *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			tw := newTabWriter(out)
-			fmt.Fprintln(tw, "TIER\tMODEL\tWIRE\tMIN_CONFIDENCE")
+			_, _ = fmt.Fprintln(tw, "TIER\tMODEL\tWIRE\tMIN_CONFIDENCE")
 			for _, t := range res.Tiers {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%.2f\n", t.Name, t.Model, t.Wire, t.MinConfidence)
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%.2f\n", t.Name, t.Model, t.Wire, t.MinConfidence)
 			}
 			_ = tw.Flush()
 
 			if res.UpstreamOK && len(res.Models) > 0 {
-				fmt.Fprintln(out, "\nUPSTREAM DECISION MODELS:")
+				_, _ = fmt.Fprintln(out, "\nUPSTREAM DECISION MODELS:")
 				mw := newTabWriter(out)
-				fmt.Fprintln(mw, "ID\tOWNED_BY\tMODALITIES")
+				_, _ = fmt.Fprintln(mw, "ID\tOWNED_BY\tMODALITIES")
 				for _, m := range res.Models {
 					mods := "-"
 					if len(m.Modalities) > 0 {
 						mods = fmt.Sprintf("%v", m.Modalities)
 					}
-					fmt.Fprintf(mw, "%s\t%s\t%s\n", m.ID, m.OwnedBy, mods)
+					_, _ = fmt.Fprintf(mw, "%s\t%s\t%s\n", m.ID, m.OwnedBy, mods)
 				}
 				_ = mw.Flush()
 			} else if res.Note != "" {
-				fmt.Fprintf(out, "\nnote: %s\n", res.Note)
+				_, _ = fmt.Fprintf(out, "\nnote: %s\n", res.Note)
 			}
 			return nil
 		},
