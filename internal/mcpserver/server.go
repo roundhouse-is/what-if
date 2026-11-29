@@ -299,40 +299,9 @@ func toolError(cfg config.Config, err error) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{
-			&mcp.TextContent{Text: sanitizeError(cfg, err)},
+			&mcp.TextContent{Text: cfg.SanitizeError(err)},
 		},
 	}
-}
-
-func sanitizeError(cfg config.Config, err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := err.Error()
-	for _, secret := range collectSecrets(cfg) {
-		msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
-	}
-	return msg
-}
-
-func collectSecrets(cfg config.Config) []string {
-	var out []string
-	seen := make(map[string]struct{})
-	add := func(s string) {
-		if s == "" {
-			return
-		}
-		if _, ok := seen[s]; !ok {
-			seen[s] = struct{}{}
-			out = append(out, s)
-		}
-	}
-	add(cfg.APIKey)
-	add(cfg.ServerToken)
-	for _, tc := range cfg.Tiers {
-		add(tc.APIKey)
-	}
-	return out
 }
 
 func buildDecideSchema(cfg config.Config) map[string]any {
@@ -376,13 +345,13 @@ func buildWhatIfSchema(cfg config.Config) map[string]any {
 				"type":          "object",
 				"minProperties": decide.MinWhatIfScenarios,
 				"maxProperties": decide.MaxWhatIfScenarios,
-				"description":   "2 to 16 named scenarios; each provides state and/or RFC 7396 merge patch plus optional media/model.",
+				"description":   "2 to 16 named scenarios; each provides either state or RFC 7396 merge patch over base_state, plus optional media/model.",
 				"additionalProperties": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
 					"properties": map[string]any{
-						"state": map[string]any{"description": "Explicit scenario state overriding base_state."},
-						"patch": map[string]any{"description": "RFC 7396 JSON merge patch applied over base_state (or state)."},
+						"state": map[string]any{"description": "Explicit scenario state replacing base_state."},
+						"patch": map[string]any{"description": "RFC 7396 JSON merge patch applied over base_state."},
 						"media": mediaArraySchema(),
 						"model": modelPropertySchema(cfg),
 					},
@@ -454,6 +423,9 @@ func buildListDecidersSchema(cfg config.Config) map[string]any {
 func modelPropertySchema(cfg config.Config) map[string]any {
 	tiers := cfg.ConfiguredTierNames()
 	if cfg.LockTiers {
+		if tiers == nil {
+			tiers = []string{}
+		}
 		return map[string]any{
 			"type":        "string",
 			"enum":        tiers,
