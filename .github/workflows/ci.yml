@@ -106,7 +106,7 @@ jobs:
           podman build -f Containerfile --target runtime -t localhost/what-if:ci .
           size="$(podman image inspect --format '{{.Size}}' localhost/what-if:ci)"
           echo "scratch runtime image size: ${size} bytes"
-          test "$size" -lt 26214400
+          test "$size" -lt 20971520
           podman run --rm localhost/what-if:ci version
 
           podman build -f Containerfile --target omni -t localhost/what-if:ci-omni .

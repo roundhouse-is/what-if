@@ -2,7 +2,7 @@ name: release
 
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
   workflow_dispatch:
 
 concurrency:
@@ -99,8 +99,9 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq podman
           fi
       - name: Login to GHCR
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         run: podman login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
-      - name: Build and push ${{ matrix.variant }} (${{ matrix.arch }})
+      - name: Build ${{ matrix.variant }} (${{ matrix.arch }})
         run: |
           set -euo pipefail
           VERSION="${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}"
@@ -113,11 +114,14 @@ jobs:
             --build-arg COMMIT="$COMMIT" \
             --build-arg DATE="$DATE" \
             -t "$TAG" .
-          podman push "$TAG"
+      - name: Push per-arch tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: podman push "${IMAGE}:build-${{ matrix.arch }}${{ matrix.suffix }}"
 
   manifest:
     name: publish multi-arch manifests
     needs: image
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -130,7 +134,8 @@ jobs:
         run: podman login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
       - name: Assemble and push runtime and omni manifests
         env:
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          IS_STABLE: ${{ !contains(github.ref_name, '-') }}
         run: |
           set -euo pipefail
           for kind in runtime omni; do
@@ -140,19 +145,19 @@ jobs:
               suffix="-omni"
               tag_latest="omni"
             fi
-            podman manifest create "${IMAGE}:${tag_latest}"
+            ver_tag="${RELEASE_TAG}${suffix}"
+            podman manifest create "${IMAGE}:${ver_tag}"
             for arch in amd64 arm64; do
               podman manifest add --arch "$arch" --os linux \
-                "${IMAGE}:${tag_latest}" "docker://${IMAGE}:build-${arch}${suffix}"
+                "${IMAGE}:${ver_tag}" "docker://${IMAGE}:build-${arch}${suffix}"
             done
-            podman manifest push --all "${IMAGE}:${tag_latest}"
-            if [ -n "$RELEASE_TAG" ]; then
-              ver_tag="${RELEASE_TAG}${suffix}"
-              podman manifest create "${IMAGE}:${ver_tag}"
+            podman manifest push --all "${IMAGE}:${ver_tag}"
+            if [ "$IS_STABLE" = "true" ]; then
+              podman manifest create "${IMAGE}:${tag_latest}"
               for arch in amd64 arm64; do
                 podman manifest add --arch "$arch" --os linux \
-                  "${IMAGE}:${ver_tag}" "docker://${IMAGE}:build-${arch}${suffix}"
+                  "${IMAGE}:${tag_latest}" "docker://${IMAGE}:build-${arch}${suffix}"
               done
-              podman manifest push --all "${IMAGE}:${ver_tag}"
+              podman manifest push --all "${IMAGE}:${tag_latest}"
             fi
           done
