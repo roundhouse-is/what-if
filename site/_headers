@@ -20,5 +20,8 @@
 /assets/css/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
+/assets/img/*
+  Cache-Control: public, max-age=86400
+
 /assets/js/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400

@@ -1,336 +1,356 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-GB">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>what-if | Omni-modal decision MCP server and CLI</title>
-  <meta name="description" content="Single static Go binary exposing calibrated omni-modal decision MCP tools and CLI over standard System One, OpenAI Decisions, and Rerank endpoints.">
-  <meta name="theme-color" content="#0F5FA8">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/assets/css/fonts.css">
-  <link rel="stylesheet" href="/assets/css/tokens.css">
-  <link rel="stylesheet" href="/assets/css/site.css">
-  <script src="/assets/js/theme.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>what-if: ask closed questions, get answers your code can branch on</title>
+<meta name="description" content="what-if is an MCP server and CLI in one static Go binary. It asks decision models closed questions about text, images, audio, video or PDFs and returns a probability for every answer, over standard System One, OpenAI Decisions and rerank endpoints.">
+<meta name="theme-color" content="#FAFAF9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111114" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://what-if.agync.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="what-if">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="what-if: ask closed questions, get answers your code can branch on">
+<meta property="og:url" content="https://what-if.agync.dev/">
+<meta property="og:description" content="An MCP server and CLI that asks decision models closed questions and returns a probability for every answer. One static Go binary, standard endpoints, Apache-2.0.">
+<meta property="og:image" content="https://what-if.agync.dev/assets/img/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The what-if logo with the words &quot;Ask closed questions. Get answers your code can branch on.&quot; Below, a bar shows safe_to_merge at 0.94.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://what-if.agync.dev/assets/img/og.png">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/assets/css/fonts.css">
+<link rel="stylesheet" href="/assets/css/tokens.css">
+<link rel="stylesheet" href="/assets/css/site.css">
+<script src="/assets/js/theme.js"></script>
+<script src="/assets/js/site.js" defer></script>
 </head>
 <body>
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="/">
-        <svg class="brand-mark" viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
-          <path d="M5 18V7h8M5 13h10" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-          <rect x="14" y="4" width="6" height="6" fill="currentColor"/>
-          <rect x="15" y="11" width="5" height="5" stroke="currentColor" stroke-width="2"/>
-          <rect x="3" y="17" width="4" height="4" fill="currentColor"/>
-        </svg>
-        <span>what-if</span>
-      </a>
-      <nav class="nav" aria-label="Primary">
-        <a href="#tools">Tools</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#media">Media</a>
-        <a href="#quickstart">Quickstart</a>
-        <a href="/docs/">Docs</a>
-        <a href="https://github.com/abn/what-if-mcp">GitHub</a>
-        <button id="theme-toggle" class="theme-btn" type="button" aria-pressed="false">Theme: Light</button>
-      </nav>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="/" aria-label="what-if home">
+      <svg class="mark" viewBox="0 0 26 20" aria-hidden="true"><path fill-rule="evenodd" d="M0 6H8V14H0Z M8 9H10V11H8Z M10 3H12V17H10Z M12 3H18V5H12Z M12 15H18V17H12Z M18 0H26V8H18Z M18 12H26V20H18Z M20 14V18H24V14Z"/></svg>
+      <span class="wordmark">what-if</span>
+    </a>
+    <nav class="top-nav" aria-label="Site">
+      <a href="#tools">Tools</a>
+      <a class="nav-wide" href="#flow">How it works</a>
+      <a href="/docs/">Docs</a>
+      <a class="nav-mid" href="https://github.com/abn/what-if-mcp">GitHub</a>
+    </nav>
+    <button class="theme-toggle" type="button" aria-label="Switch colour theme" data-theme-toggle>
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero wrap" aria-labelledby="h-hero">
+  <p class="eyebrow"><a class="family" href="https://roundhouse.is">A Roundhouse project</a> · MCP server and CLI · Apache-2.0</p>
+  <h1 id="h-hero">Ask closed questions. Get answers your code can branch on.</h1>
+  <div class="hero-row">
+    <div class="hero-text">
+      <p class="lede">Agents often ask a chat model a yes-or-no question and parse the prose. what-if asks a decision model instead: one pass, no generated text, a probability for every answer.</p>
+      <p class="lede-2">One static Go binary with four MCP tools, a CLI and a bundled Agent Skill, over standard endpoints.</p>
     </div>
-  </header>
+    <div class="hero-cta">
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/docs/usage/quickstart.html">Start in five minutes</a>
+        <a class="btn" href="/docs/">Read the docs</a>
+      </div>
+      <p class="note">what-if runs no model itself. Bring an endpoint.</p>
+    </div>
+  </div>
 
-  <main>
-    <section class="hero">
-      <div class="wrap hero-grid">
-        <div>
-          <p class="eyebrow">Go 1.26 static binary | Apache-2.0 | MCP + CLI</p>
-          <h1>Calibrated decisions across text, image, audio, and video.</h1>
-          <p class="lead">
-            <code>what-if</code> turns specialized decision APIs into four crisp MCP tools and a zero-dependency CLI. Batch up to 400 typed questions in one pass over standard System One, OpenAI Decisions, and Rerank endpoints with zero custom request headers.
-          </p>
-          <div class="cta-row">
-            <a class="btn btn-primary" href="/docs/">Read the docs</a>
-            <a class="btn btn-secondary" href="#quickstart">Quickstart</a>
-          </div>
-          <div class="meta-strip">
-            <span>4 MCP tools</span>
-            <span>stdio + Streamable HTTP</span>
-            <span>Scoped local media</span>
-            <span>Semantic tier routing</span>
-            <span>Skills over MCP</span>
-          </div>
-        </div>
-
-        <div class="panel" data-tabgroup>
-          <div class="tab-bar">
-            <div class="tabs" role="tablist" aria-label="Protocol previews">
-              <button class="tab-btn" type="button" role="tab" aria-selected="true" data-tab="decide">decide</button>
-              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="what_if">what_if</button>
-              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="skills">skills</button>
-              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="cli">cli ask</button>
-            </div>
-            <button class="copy-btn" type="button">Copy</button>
-          </div>
-          <div class="tab-pane" data-panel="decide" data-active="true">
-            <pre class="code-block">{
-  "state": { "pr": 412, "changed": ["auth/jwt.go"] },
-  "media": ["artifacts/voice-review.ogg", "artifacts/trace.png"],
-  "questions": {
-    "safe_to_merge": { "type": "noul", "instructions": "No auth regression?" },
-    "risk": { "type": "choice", "instructions": "Severity", "criteria": { "low": null, "med": null, "high": null } }
-  }
-}</pre>
-            <div class="panel-foot">
-              <span class="badge-ok">model: omni (auto)</span>
-              <span>calibrated: true</span>
-              <span>uncertain: false</span>
-            </div>
-          </div>
-          <div class="tab-pane" data-panel="what_if" data-active="false">
-            <pre class="code-block">{
-  "base_state": { "replicas": 2, "canary_pct": 10 },
-  "scenarios": {
-    "hold": { "patch": { "canary_pct": 10 } },
-    "promote": { "patch": { "replicas": 4, "canary_pct": 50 } }
-  },
-  "questions": {
-    "action": { "type": "choice", "instructions": "Gate decision", "criteria": { "ship": null, "pause": null } }
-  }
-}</pre>
-            <div class="panel-foot">
-              <span class="badge-warn">flipped: true</span>
-              <span>picks: hold=pause, promote=ship</span>
-            </div>
-          </div>
-          <div class="tab-pane" data-panel="skills" data-active="false">
-            <pre class="code-block">{
-  "skills": [{
-    "uri": "skill://what-if/SKILL.md",
-    "frontmatter": {
-      "name": "what-if",
-      "description": "Evaluate calibrated noul, choice, scale, counterfactual, and rerank decisions."
+  <figure class="fig" data-tabs aria-label="A request and the answer it gets">
+    <div class="fig-tabs" role="tablist" aria-label="Tool">
+      <button type="button" role="tab" id="t-decide" aria-controls="p-decide" aria-selected="true"><span class="n">decide</span><span class="d">Questions about one state</span></button>
+      <button type="button" role="tab" id="t-whatif" aria-controls="p-whatif" aria-selected="false" tabindex="-1"><span class="n">what_if</span><span class="d">The same questions, several futures</span></button>
+      <button type="button" role="tab" id="t-rerank" aria-controls="p-rerank" aria-selected="false" tabindex="-1"><span class="n">rerank</span><span class="d">Documents in order of fit</span></button>
+    </div>
+    <div class="fig-stack">
+      <div class="fig-panel" role="tabpanel" id="p-decide" aria-labelledby="t-decide">
+        <div class="fig-req">
+          <p class="fig-h"><span>request</span><span>tools/call decide</span></p>
+<pre tabindex="0" aria-label="decide request"><code>{
+  <span class="c-k">"state"</span>: { <span class="c-k">"pr"</span>: 412, <span class="c-k">"changed"</span>: [<span class="c-s">"auth/jwt.go"</span>] },
+  <span class="c-k">"media"</span>: [<span class="c-s">"artifacts/trace.png"</span>],
+  <span class="c-k">"questions"</span>: {
+    <span class="c-k">"safe_to_merge"</span>: {
+      <span class="c-k">"type"</span>: <span class="c-s">"noul"</span>,
+      <span class="c-k">"instructions"</span>: <span class="c-s">"No auth regression?"</span>
     },
-    "resources": [{
-      "uri": "skill://what-if/SKILL.md",
-      "digest": "sha256:...",
-      "size": 1480
-    }]
-  }]
-}</pre>
-            <div class="panel-foot">
-              <span class="badge-ok">io.modelcontextprotocol/skills</span>
-              <span>directoryRead: true</span>
-              <span>embedded in binary</span>
-            </div>
+    <span class="c-k">"risk"</span>: {
+      <span class="c-k">"type"</span>: <span class="c-s">"choice"</span>,
+      <span class="c-k">"instructions"</span>: <span class="c-s">"Severity if merged"</span>,
+      <span class="c-k">"criteria"</span>: { <span class="c-k">"low"</span>: null, <span class="c-k">"med"</span>: null, <span class="c-k">"high"</span>: null }
+    }
+  }
+}</code></pre>
+        </div>
+        <div class="fig-ans">
+          <p class="fig-h"><span>answer</span><span>one pass</span></p>
+          <div class="q">
+            <div class="q-head"><span class="q-id">safe_to_merge</span><span class="q-kind">noul</span><span class="q-meta">confidence 0.88 <span class="st st-ok">Confident</span></span></div>
+            <div class="p is-pick"><span>true</span><span class="p-bar" aria-hidden="true"><i class="w94"></i></span><span class="p-v">0.94</span></div>
+            <div class="p"><span>false</span><span class="p-bar" aria-hidden="true"><i class="w6"></i></span><span class="p-v">0.06</span></div>
           </div>
-          <div class="tab-pane" data-panel="cli" data-active="false">
-            <pre class="code-block">what-if ask \
-  --state @release-notes.json \
-  --media screenshots/diff.png \
-  --noul "breaking=Contains breaking API change?" \
-  --choice "tier=Release lane|patch,minor,major" \
-  --fail-uncertain</pre>
-            <div class="panel-foot">
-              <span>exit 0: confident</span>
-              <span class="badge-warn">exit 2: uncertain</span>
-            </div>
+          <div class="q">
+            <div class="q-head"><span class="q-id">risk</span><span class="q-kind">choice</span><span class="q-meta">confidence 0.79 <span class="st st-ok">Confident</span></span></div>
+            <div class="p is-pick"><span>low</span><span class="p-bar" aria-hidden="true"><i class="w86"></i></span><span class="p-v">0.86</span></div>
+            <div class="p"><span>med</span><span class="p-bar" aria-hidden="true"><i class="w10"></i></span><span class="p-v">0.10</span></div>
+            <div class="p"><span>high</span><span class="p-bar" aria-hidden="true"><i class="w4"></i></span><span class="p-v">0.04</span></div>
           </div>
+          <p class="ans-foot"><span>tier fast</span><span>calibrated true</span><span>min_confidence 0.70</span></p>
         </div>
       </div>
-    </section>
 
-    <section id="tools" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Four primitives, one standard wire</h2>
-          <p>Agents compose structured checks instead of juggling prompt heuristics or parsing brittle prose outputs.</p>
+      <div class="fig-panel" role="tabpanel" id="p-whatif" aria-labelledby="t-whatif">
+        <div class="fig-req">
+          <p class="fig-h"><span>request</span><span>tools/call what_if</span></p>
+<pre tabindex="0" aria-label="what_if request"><code>{
+  <span class="c-k">"base_state"</span>: { <span class="c-k">"replicas"</span>: 2, <span class="c-k">"canary_pct"</span>: 10 },
+  <span class="c-k">"scenarios"</span>: {
+    <span class="c-k">"hold"</span>: { <span class="c-k">"patch"</span>: { <span class="c-k">"canary_pct"</span>: 10 } },
+    <span class="c-k">"promote"</span>: {
+      <span class="c-k">"patch"</span>: { <span class="c-k">"replicas"</span>: 4, <span class="c-k">"canary_pct"</span>: 50 }
+    }
+  },
+  <span class="c-k">"questions"</span>: {
+    <span class="c-k">"action"</span>: {
+      <span class="c-k">"type"</span>: <span class="c-s">"choice"</span>,
+      <span class="c-k">"instructions"</span>: <span class="c-s">"Gate decision"</span>,
+      <span class="c-k">"criteria"</span>: { <span class="c-k">"ship"</span>: null, <span class="c-k">"pause"</span>: null }
+    }
+  }
+}</code></pre>
         </div>
-        <div class="cards-4">
-          <article class="card">
-            <p class="card-kicker">decide</p>
-            <p>Evaluate one state (plus scoped images, audio, video, or PDFs) or a keyed batch of items across up to 400 noul, choice, score, or span questions in a single pass.</p>
-          </article>
-          <article class="card">
-            <p class="card-kicker">what_if</p>
-            <p>Run 2 to 16 counterfactual scenarios (full state or RFC 7396 merge patch) in bounded parallel and get high-to-low rankings plus choice flip detection.</p>
-          </article>
-          <article class="card">
-            <p class="card-kicker">rerank</p>
-            <p>Score up to 256 documents via POST /v1/rerank, falling back automatically to chunked 64-document System One noul scoring on 404, 405, or 501.</p>
-          </article>
-          <article class="card">
-            <p class="card-kicker">list_deciders</p>
-            <p>Inspect configured fast, accurate, and omni semantic tiers alongside live upstream capability metadata, or lock callers strictly to configured tiers.</p>
-          </article>
-        </div>
-        <div class="skill-bar">
-          <div class="skill-bar-copy">
-            <strong>Skills over MCP (SEP-2640)</strong>
-            <span><code>skill://what-if/SKILL.md</code> travels embedded in the binary via <code>io.modelcontextprotocol/skills</code> (<code>skills/list</code>, <code>skills/get</code>, <code>resources/read</code>, <code>resources/directory/read</code>) with SHA-256 digests.</span>
+        <div class="fig-ans">
+          <p class="fig-h"><span>answer</span><span>2 scenarios in parallel</span></p>
+          <div class="q">
+            <div class="q-head"><span class="q-id">hold</span><span class="q-kind">action</span><span class="q-meta">confidence 0.76 <span class="st st-ok">Confident</span></span></div>
+            <div class="p is-pick"><span>pause</span><span class="p-bar" aria-hidden="true"><i class="w88"></i></span><span class="p-v">0.88</span></div>
+            <div class="p"><span>ship</span><span class="p-bar" aria-hidden="true"><i class="w12"></i></span><span class="p-v">0.12</span></div>
           </div>
-          <a class="btn btn-secondary" href="/docs/reference/mcp-tools.html#bundled-skill-skills-over-mcp">Read skill spec</a>
-        </div>
-      </div>
-    </section>
-
-    <section id="architecture" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Architecture at a glance</h2>
-          <p>Zero custom request headers, out-of-band media containment, and dialect-normalized confidence calibration.</p>
-        </div>
-        <div class="diagram-frame">
-          <svg class="arch-svg" viewBox="0 0 880 180" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Architecture flow from MCP clients and CLI through what-if to upstream decision APIs">
-            <rect class="svg-box" x="12" y="28" width="175" height="124" rx="3"/>
-            <text class="svg-title" x="28" y="56">Callers</text>
-            <text class="svg-sub" x="28" y="80">MCP stdio / Streamable</text>
-            <text class="svg-sub" x="28" y="98">Skills over MCP (SKILL.md)</text>
-            <text class="svg-sub" x="28" y="116">CLI ask / compare / rerank</text>
-            <text class="svg-sub" x="28" y="134">Passes file paths only</text>
-
-            <path class="svg-line-accent" d="M187 90 H242"/>
-            <polygon points="242,90 234,85 234,95" fill="currentColor" class="svg-title"/>
-
-            <rect class="svg-box-accent" x="242" y="20" width="248" height="140" rx="3"/>
-            <text class="svg-title" x="260" y="48">what-if static Go binary</text>
-            <text class="svg-sub" x="260" y="72">1. EvalSymlinks media_roots sandbox</text>
-            <text class="svg-sub" x="260" y="92">2. Magic-byte sniff + 16 kHz ffmpeg</text>
-            <text class="svg-sub" x="260" y="112">3. Tier resolver (fast / accurate / omni)</text>
-            <text class="svg-sub" x="260" y="132">4. Entropy, margin, abstention flag</text>
-
-            <path class="svg-line-accent" d="M490 90 H548"/>
-            <polygon points="548,90 540,85 540,95" fill="currentColor" class="svg-title"/>
-
-            <rect class="svg-box" x="548" y="20" width="320" height="140" rx="3"/>
-            <text class="svg-title" x="566" y="48">Standard Decision Wires</text>
-            <text class="svg-sub" x="566" y="74">POST /v1/systemone (noul, choice, score, span)</text>
-            <text class="svg-sub" x="566" y="96">POST /v1/decisions (OpenAI / OpenRouter)</text>
-            <text class="svg-sub" x="566" y="118">POST /v1/rerank (+ noul fallback)</text>
-            <text class="svg-sub" x="566" y="138">Auth: standard Bearer; reads x-roundhouse-* replies</text>
-          </svg>
-        </div>
-      </div>
-    </section>
-
-    <section id="media" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Omni-modal without blowing agent context</h2>
-          <p>Agents reference local file paths. Payloads never enter prompts or logs and are base64-encoded strictly at HTTP egress.</p>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Modality</th>
-                <th>Accepted formats</th>
-                <th>Containment and normalization</th>
-                <th>Auto tier</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Images</td>
-                <td>PNG, JPEG, WebP, GIF</td>
-                <td>Canonical <code>EvalSymlinks</code> check inside <code>media_roots</code> and magic-byte verification</td>
-                <td><code>fast</code></td>
-              </tr>
-              <tr>
-                <td>Audio</td>
-                <td>WAV direct; MP3, FLAC, OGG, M4A via <code>ffmpeg</code></td>
-                <td>Bounded <code>ffmpeg</code> normalization to 16 kHz mono 16-bit PCM WAV</td>
-                <td><code>omni</code></td>
-              </tr>
-              <tr>
-                <td>Video</td>
-                <td>MP4, WebM, Matroska</td>
-                <td>Size-bounded read and direct data-URL egress for omni decision models</td>
-                <td><code>omni</code></td>
-              </tr>
-              <tr>
-                <td>Documents</td>
-                <td>PDF</td>
-                <td>Sniffed against magic bytes and forwarded on <code>files[]</code> / content parts</td>
-                <td><code>fast</code></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section id="quickstart" class="section">
-      <div class="wrap">
-        <div class="section-head">
-          <h2>Quickstart</h2>
-          <p>Point at any standard System One or OpenAI Decisions server (including Roundhouse at <code>http://127.0.0.1:7700</code>).</p>
-        </div>
-        <div class="panel" data-tabgroup>
-          <div class="tab-bar">
-            <div class="tabs" role="tablist" aria-label="Install and configuration modes">
-              <button class="tab-btn" type="button" role="tab" aria-selected="true" data-tab="mcp">MCP stdio</button>
-              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="http">Container HTTP</button>
-              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="cli-cfg">config.toml</button>
-            </div>
-            <button class="copy-btn" type="button">Copy</button>
+          <div class="q">
+            <div class="q-head"><span class="q-id">promote</span><span class="q-kind">action</span><span class="q-meta">confidence 0.16 <span class="st st-warn">Uncertain</span></span></div>
+            <div class="p is-pick"><span>ship</span><span class="p-bar" aria-hidden="true"><i class="w58"></i></span><span class="p-v">0.58</span></div>
+            <div class="p"><span>pause</span><span class="p-bar" aria-hidden="true"><i class="w42"></i></span><span class="p-v">0.42</span></div>
           </div>
-          <div class="tab-pane" data-panel="mcp" data-active="true">
-            <pre class="code-block">{
-  "mcpServers": {
-    "what-if": {
-      "command": "what-if",
-      "args": ["mcp"],
-      "env": {
-        "WHAT_IF_BASE_URL": "http://127.0.0.1:7700",
-        "WHAT_IF_API_KEY": "${RH_KEY}",
-        "WHAT_IF_MODEL": "clef-flash",
-        "WHAT_IF_MODEL_ACCURATE": "clef-27b",
-        "WHAT_IF_MODEL_OMNI": "clef-omni"
+          <p class="ans-foot"><span>picks hold=pause, promote=ship</span><span>flipped true</span><span>min_margin 0.16</span><span>min_confidence 0.70</span></p>
+        </div>
+      </div>
+
+      <div class="fig-panel" role="tabpanel" id="p-rerank" aria-labelledby="t-rerank">
+        <div class="fig-req">
+          <p class="fig-h"><span>request</span><span>tools/call rerank</span></p>
+<pre tabindex="0" aria-label="rerank request"><code>{
+  <span class="c-k">"query"</span>: <span class="c-s">"Which runbook covers a failed payout?"</span>,
+  <span class="c-k">"documents"</span>: [
+    <span class="c-s">"Onboarding checklist for new merchants"</span>,
+    <span class="c-s">"Payout retries and failure codes"</span>,
+    <span class="c-s">"Refunds: partial and full"</span>
+  ],
+  <span class="c-k">"top_n"</span>: 3
+}</code></pre>
+        </div>
+        <div class="fig-ans">
+          <p class="fig-h"><span>answer</span><span>ranked, documents not echoed</span></p>
+          <div class="q">
+            <div class="q-head"><span class="q-id">results</span><span class="q-kind">by relevance</span></div>
+            <div class="p is-pick"><span>#1 doc 1</span><span class="p-bar" aria-hidden="true"><i class="w92"></i></span><span class="p-v">0.92</span></div>
+            <div class="p"><span>#2 doc 2</span><span class="p-bar" aria-hidden="true"><i class="w41"></i></span><span class="p-v">0.41</span></div>
+            <div class="p"><span>#3 doc 0</span><span class="p-bar" aria-hidden="true"><i class="w6"></i></span><span class="p-v">0.06</span></div>
+          </div>
+          <p class="ans-foot"><span>POST /v1/rerank</span><span>falls back to noul checks on 404, 405 or 501</span></p>
+        </div>
+      </div>
+    </div>
+    <figcaption class="fig-cap">Illustrative values. Your model supplies the real ones.</figcaption>
+  </figure>
+</section>
+
+<section id="why" class="band wrap" aria-labelledby="h-why">
+  <h2 id="h-why">A chat model writes an answer. A decision model gives the odds.</h2>
+  <p class="sub">Routing, gating and checking need a number to compare with a threshold, not a paragraph to parse.</p>
+  <div class="cols">
+    <div>
+      <p class="col-head">Asking a chat model</p>
+      <dl class="rows">
+        <div><dt>You get</dt><dd>Prose, or JSON to parse and check</dd></div>
+        <div><dt>When unsure</dt><dd>It picks an answer anyway</dd></div>
+        <div><dt>Cost</dt><dd>Tokens generated for every answer</dd></div>
+      </dl>
+    </div>
+    <div>
+      <p class="col-head col-head-us">Asking through what-if</p>
+      <dl class="rows">
+        <div><dt>You get</dt><dd>A probability for each allowed answer, and a confidence score</dd></div>
+        <div><dt>When unsure</dt><dd><code>uncertain: true</code> below your floor, with the raw odds kept</dd></div>
+        <div><dt>Cost</dt><dd>One pass, no tokens generated, up to 400 questions per call</dd></div>
+      </dl>
+    </div>
+  </div>
+  <a class="more" href="/docs/usage/question-design.html">How to write good questions</a>
+</section>
+
+<section id="tools" class="band wrap" aria-labelledby="h-tools">
+  <h2 id="h-tools">Four tools, one question format.</h2>
+  <p class="sub">All four take the same typed questions: <code>noul</code> (yes or no), <code>choice</code>, <code>score</code>, and <code>span</code> when enabled.</p>
+  <ol class="list">
+    <li><span class="n">01</span><h3>decide</h3><p>Up to 400 questions about one state or a batch of records, with optional images, audio, video or PDFs.</p></li>
+    <li><span class="n">02</span><h3>what_if</h3><p>2 to 16 variants of a state against the same questions, in parallel. Returns a ranking and flags any choice that flips.</p></li>
+    <li><span class="n">03</span><h3>rerank</h3><p>Up to 256 documents in order of fit. Falls back to yes-or-no checks when the endpoint has no <code>/v1/rerank</code>.</p></li>
+    <li><span class="n">04</span><h3>list_deciders</h3><p>The fast, accurate and omni tiers you set, and the decision models the endpoint offers.</p></li>
+  </ol>
+  <p class="aside"><span><strong>The Agent Skill ships inside the binary.</strong> Clients with Skills over MCP load it from the server, so there is nothing to install.</span> <a href="/docs/reference/mcp-tools.html#bundled-skill-skills-over-mcp">How it is served</a></p>
+</section>
+
+<section id="flow" class="band wrap" aria-labelledby="h-flow">
+  <h2 id="h-flow">Paths in, probabilities out.</h2>
+  <p class="sub">Agents pass file paths, never base64. what-if reads each file inside the folders you allow and encodes it only as the request leaves, so media never reaches the prompt or the logs.</p>
+  <ol class="stack-diagram" aria-label="Where what-if sits">
+    <li class="layer"><span class="layer-k">Your caller</span><span class="layer-v">An agent over MCP, or a script using the CLI</span></li>
+    <li class="layer layer-us"><span class="layer-k">what-if</span><span class="layer-v">Checks paths and file types, converts audio, picks a tier, adds confidence and the uncertain flag</span></li>
+    <li class="layer"><span class="layer-k">Your endpoint</span><span class="layer-v mono">/v1/systemone · /v1/decisions · /v1/rerank</span></li>
+  </ol>
+  <dl class="media" aria-label="Accepted media">
+    <div><dt>Images</dt><dd>PNG, JPEG, WebP, GIF</dd></div>
+    <div><dt>Audio</dt><dd>WAV; MP3, FLAC, OGG, M4A via ffmpeg</dd></div>
+    <div><dt>Video</dt><dd>MP4, WebM, Matroska</dd></div>
+    <div><dt>Documents</dt><dd>PDF</dd></div>
+  </dl>
+  <a class="more" href="/docs/architecture/system.html">Read the architecture</a>
+</section>
+<section id="start" class="band wrap" aria-labelledby="h-start">
+  <div class="code-head">
+    <h2 id="h-start">Install, point, ask.</h2>
+    <p class="sub">Install the binary, point it at your endpoint, and connect your agent.</p>
+  </div>
+  <div class="code-card" data-tabs>
+    <div class="code-tabs" role="tablist" aria-label="Setup">
+      <button type="button" role="tab" id="t-mcp" aria-controls="p-mcp" aria-selected="true">MCP client</button>
+      <button type="button" role="tab" id="t-cli" aria-controls="p-cli" aria-selected="false" tabindex="-1">CLI</button>
+      <button type="button" role="tab" id="t-ctr" aria-controls="p-ctr" aria-selected="false" tabindex="-1">Container</button>
+      <button type="button" role="tab" id="t-cfg" aria-controls="p-cfg" aria-selected="false" tabindex="-1">config.toml</button>
+    </div>
+    <div class="code-panel" role="tabpanel" id="p-mcp" aria-labelledby="t-mcp">
+<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>go install github.com/abn/what-if-mcp/cmd/what-if@latest</code><button type="button" class="copy" data-copy="go install github.com/abn/what-if-mcp/cmd/what-if@latest">Copy</button></div>
+<pre tabindex="0" aria-label="MCP client configuration"><code>{
+  <span class="c-k">"mcpServers"</span>: {
+    <span class="c-k">"what-if"</span>: {
+      <span class="c-k">"command"</span>: <span class="c-s">"what-if"</span>,
+      <span class="c-k">"args"</span>: [<span class="c-s">"mcp"</span>],
+      <span class="c-k">"env"</span>: {
+        <span class="c-k">"WHAT_IF_BASE_URL"</span>: <span class="c-s">"http://127.0.0.1:7700"</span>,
+        <span class="c-k">"WHAT_IF_API_KEY"</span>: <span class="c-s">"${RH_KEY}"</span>,
+        <span class="c-k">"WHAT_IF_MODEL"</span>: <span class="c-s">"clef-flash"</span>,
+        <span class="c-k">"WHAT_IF_MODEL_OMNI"</span>: <span class="c-s">"clef-omni"</span>
       }
     }
   }
-}</pre>
-          </div>
-          <div class="tab-pane" data-panel="http" data-active="false">
-            <pre class="code-block">podman run --rm -p 8790:8790 \
-  -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
-  -e WHAT_IF_API_KEY="$RH_KEY" \
-  -e WHAT_IF_SERVER_TOKEN="$MCP_GATEWAY_TOKEN" \
-  -v "$PWD:/work:ro" -e WHAT_IF_MEDIA_ROOTS=/work \
-  ghcr.io/abn/what-if:latest</pre>
-          </div>
-          <div class="tab-pane" data-panel="cli-cfg" data-active="false">
-            <pre class="code-block">base_url = "http://127.0.0.1:7700"
-api_key_env = "RH_KEY"
-wire = "auto"
-lock_tiers = false
-media_roots = ["."]
+}</code></pre>
+    </div>
+    <div class="code-panel" role="tabpanel" id="p-cli" aria-labelledby="t-cli">
+<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>go install github.com/abn/what-if-mcp/cmd/what-if@latest</code><button type="button" class="copy" data-copy="go install github.com/abn/what-if-mcp/cmd/what-if@latest">Copy</button></div>
+<pre tabindex="0" aria-label="CLI example"><code>what-if ask \
+  --state @release-notes.json \
+  --media screenshots/diff.png \
+  --noul <span class="c-s">"breaking=Contains a breaking API change?"</span> \
+  --choice <span class="c-s">"tier=Release lane|patch,minor,major"</span> \
+  --fail-uncertain
 
-[tiers.fast]
-model = "clef-flash"
+<span class="c-c"># exit 0: every answer confident</span>
+<span class="c-c"># exit 2: at least one answer uncertain</span></code></pre>
+    </div>
+    <div class="code-panel" role="tabpanel" id="p-ctr" aria-labelledby="t-ctr">
+<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>podman pull ghcr.io/abn/what-if:latest</code><button type="button" class="copy" data-copy="podman pull ghcr.io/abn/what-if:latest">Copy</button></div>
+<pre tabindex="0" aria-label="Container example"><code>podman run --rm -p 8790:8790 \
+  -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
+  -e WHAT_IF_API_KEY=<span class="c-s">"$RH_KEY"</span> \
+  -e WHAT_IF_SERVER_TOKEN=<span class="c-s">"$MCP_GATEWAY_TOKEN"</span> \
+  -v <span class="c-s">"$PWD:/work:ro"</span> -e WHAT_IF_MEDIA_ROOTS=/work \
+  ghcr.io/abn/what-if:latest
+
+<span class="c-c"># MCP over Streamable HTTP at http://127.0.0.1:8790/_/mcp</span></code></pre>
+    </div>
+    <div class="code-panel" role="tabpanel" id="p-cfg" aria-labelledby="t-cfg">
+<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>what-if doctor</code><button type="button" class="copy" data-copy="what-if doctor">Copy</button></div>
+<pre tabindex="0" aria-label="config.toml example"><code>base_url    = <span class="c-s">"http://127.0.0.1:7700"</span>
+api_key_env = <span class="c-s">"RH_KEY"</span>
+wire        = <span class="c-s">"auto"</span>
+lock_tiers  = false
+media_roots = [<span class="c-s">"."</span>]
+
+<span class="c-k">[tiers.fast]</span>
+model          = <span class="c-s">"clef-flash"</span>
 min_confidence = 0.70
 
-[tiers.accurate]
-model = "clef-27b"
+<span class="c-k">[tiers.accurate]</span>
+model          = <span class="c-s">"clef-27b"</span>
 min_confidence = 0.75
 
-[tiers.omni]
-model = "clef-omni"
-min_confidence = 0.70</pre>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer class="site-footer">
-    <div class="wrap footer-inner">
-      <span>what-if-mcp | Apache-2.0 License</span>
-      <div class="footer-links">
-        <a href="/docs/">Documentation</a>
-        <a href="https://github.com/abn/what-if-mcp">Source</a>
-        <a href="https://roundhouse.is">Roundhouse</a>
-      </div>
+<span class="c-k">[tiers.omni]</span>
+model          = <span class="c-s">"clef-omni"</span>
+min_confidence = 0.70</code></pre>
     </div>
-  </footer>
+  </div>
+  <p class="small muted code-foot">Prebuilt for Linux and macOS on <a href="https://github.com/abn/what-if-mcp/releases">GitHub Releases</a>. The container runs as non-root; the Alpine variant adds <code>ffmpeg</code>.</p>
+</section>
 
-  <script src="/assets/js/site.js" defer></script>
+<section id="fit" class="band wrap split" aria-labelledby="h-fit">
+  <div class="split-text">
+    <h2 id="h-fit">Works with the endpoint you have.</h2>
+    <p class="sub">Each needs a base URL, a key and a model. No custom request headers.</p>
+    <p class="small muted">what-if runs no model itself, accepts no inline base64, and does not replace your rules, regexes or sandboxes.</p>
+  </div>
+  <dl class="plat">
+    <div><dt>Roundhouse</dt><dd>All three wires, plus model metadata</dd></div>
+    <div><dt>llama.cpp, vLLM, FastFlowLM, TypeSafe</dt><dd>Standard wire</dd></div>
+    <div><dt>OpenAI</dt><dd>OpenAI Decisions</dd></div>
+    <div><dt>OpenRouter, Liquid AI</dt><dd>Their own dialects, set with <code>wire</code></dd></div>
+  </dl>
+</section>
+
+<section class="quote wrap" aria-label="A word from the lab">
+  <figure>
+    <blockquote><p>“Good news, everyone! My What-If Machine no longer shows you a whole musical number about what might happen. It just gives you the odds.”</p></blockquote>
+    <figcaption>With apologies to Professor Farnsworth and his What-If Machine (<cite>Futurama</cite>, “Anthology of Interest I”)</figcaption>
+  </figure>
+</section>
+
+<section class="end wrap" aria-labelledby="h-end">
+  <h2 id="h-end">Ask your first question.</h2>
+  <div class="end-cta">
+    <div class="cta-row">
+      <a class="btn btn-primary" href="/docs/usage/quickstart.html">Start in five minutes</a>
+      <a class="btn" href="https://github.com/abn/what-if-mcp">Source on GitHub</a>
+    </div>
+    <p class="note">Need an endpoint? <a href="https://roundhouse.is">Roundhouse</a> serves models from the machines you own.</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <span><span class="wordmark">what-if</span> A <a href="https://roundhouse.is">Roundhouse</a> project. Apache-2.0. No analytics, no cookies.</span>
+    <nav aria-label="Footer">
+      <a href="/docs/usage/quickstart.html">Quickstart</a>
+      <a href="/docs/reference/mcp-tools.html">MCP tools</a>
+      <a href="/docs/reference/cli.html">CLI</a>
+      <a href="/docs/reference/configuration.html">Configuration</a>
+      <a href="https://github.com/abn/what-if-mcp">GitHub</a>
+    </nav>
+  </div>
+</footer>
 </body>
 </html>

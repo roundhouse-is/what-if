@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: build clean check check/race docs/check docs/render fmt fmt/check help image image/omni lint site/build site/clean site/serve test test/race tidy/check vet
+.PHONY: build clean check check/race docs/check docs/render fmt fmt/check help image image/omni lint site/brand site/build site/clean site/serve test test/race tidy/check vet
 
 MODULE     := github.com/abn/what-if-mcp
 VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -11,6 +11,7 @@ LDFLAGS    := -s -w -X $(MODULE)/internal/version.Version=$(VERSION) -X $(MODULE
 PODMAN     ?= podman
 GO_IMAGE   ?= docker.io/library/golang:1.26
 OKF_IMAGE  ?= ghcr.io/abn/okf-wiki:latest
+PLAYWRIGHT_IMAGE ?= mcr.microsoft.com/playwright:v1.65.0-noble
 IMAGE      ?= localhost/what-if:dev
 IMAGE_OMNI ?= localhost/what-if:dev-omni
 SITE_PORT  ?= 8791
@@ -91,24 +92,39 @@ docs/check: ## Validate the OKF v0.2 docs bundle
 
 docs/render: docs/check ## Render OKF docs with site/theme into site/build/docs
 	rm -rf site/build
-	mkdir -p site/build
+	mkdir -p site/build/render site/build/theme
+	cp -r site/theme/. site/build/theme/
+	rm site/build/theme/tokens.wiki.css
+	cat site/assets/css/tokens.css site/theme/tokens.wiki.css > site/build/theme/assets/tokens.css
+	cp -r site/assets/fonts site/build/theme/assets/fonts
 	$(PODMAN) run --rm --network=none --user 0:0 --security-opt label=disable \
 		-v "$(CURDIR)/docs:/content:ro" \
-		-v "$(CURDIR)/site/theme:/theme:ro" \
-		-v "$(CURDIR)/site/build:/out" \
+		-v "$(CURDIR)/site/build/theme:/theme:ro" \
+		-v "$(CURDIR)/site/build/render:/out" \
 		$(OKF_IMAGE) render --content /content --out /out --theme /theme \
 		--base /docs/ --brand "what-if" --brand-sub docs --title "what-if docs" \
 		--sections "usage:Using what-if,architecture:Architecture,reference:Reference,adr:Decisions,contribution:Contribution" \
-		--nav-links "Website=https://what-if.agync.dev/,GitHub=https://github.com/abn/what-if-mcp"
+		--nav-links "Website=https://what-if.agync.dev/,GitHub=https://github.com/abn/what-if-mcp,Roundhouse=https://roundhouse.is"
 
 site/build: docs/render ## Assemble landing page and docs into site/dist
 	rm -rf site/dist
 	mkdir -p site/dist/docs
-	cp -r site/build/docs/. site/dist/docs/
+	cp -r site/build/render/docs/. site/dist/docs/
 	cp site/index.html site/404.html site/_headers site/robots.txt site/sitemap.xml site/dist/
 	cp site/theme/assets/brand-mark.svg site/theme/assets/favicon.svg site/dist/
+	cp site/brand/favicon-32.png site/brand/apple-touch-icon.png site/dist/
 	cp -r site/assets site/dist/assets
 	chmod -R a+rX site/dist
+
+site/brand: ## Render the PNG icons and social card from site/brand in the Playwright container
+	$(PODMAN) run --rm --network=none --security-opt label=disable \
+		-v "$(CURDIR)/site:/site" -w /site $(PLAYWRIGHT_IMAGE) sh -ec '\
+		chrome=$$(ls -d /ms-playwright/chromium-*/chrome-linux*/chrome | head -n1); \
+		shot() { "$$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars \
+			--force-device-scale-factor=1 --window-size="$$1" --screenshot="$$2" "file:///site/brand/$$3"; }; \
+		shot 1200,630 assets/img/og.png card.html; \
+		shot 32,32 brand/favicon-32.png "icon.html#../theme/assets/favicon.svg"; \
+		shot 180,180 brand/apple-touch-icon.png "icon.html#touch-icon.svg"'
 
 site/serve: site/build ## Serve site/dist locally on 127.0.0.1:$(SITE_PORT)
 	python3 -m http.server --directory site/dist --bind 127.0.0.1 $(SITE_PORT)

@@ -1,0 +1,39 @@
+<!doctype html>
+<!--
+  The social card (1200 x 630), captured by `make site/brand` into assets/img/og.png. The mark path
+  is copied from brand/mark.svg; keep the two in step.
+-->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>what-if social card</title>
+<style>
+  @font-face { font-family: "IBM Plex Sans"; font-weight: 100 700; src: url("../assets/fonts/ibm-plex-sans-latin-var.woff2") format("woff2"); }
+  @font-face { font-family: "IBM Plex Mono"; font-weight: 400; src: url("../assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "IBM Plex Mono"; font-weight: 600; src: url("../assets/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2"); }
+
+  html, body { margin: 0; height: 100%; }
+  body { overflow: hidden; background: #FAFAF9; color: #1C1917; font-family: "IBM Plex Sans", sans-serif; -webkit-font-smoothing: antialiased; }
+  .card { box-sizing: border-box; height: 100%; padding: 72px 80px; display: flex; flex-direction: column; }
+  .lockup { display: flex; align-items: center; gap: 18px; }
+  .lockup svg { width: 62px; height: 48px; fill: #0F5FA8; }
+  .wordmark { font: 600 40px/1 "IBM Plex Mono", monospace; letter-spacing: -0.03em; }
+  h1 { margin: auto 0 0; max-width: 17ch; font: 600 64px/1.06 "IBM Plex Sans", sans-serif; letter-spacing: -0.035em; }
+  .sub { margin: 24px 0 0; font: 400 24px/1.4 "IBM Plex Mono", monospace; color: #57534E; }
+  .rule { margin-top: 40px; display: grid; grid-template-columns: 220px 1fr; gap: 24px; align-items: center; border-top: 1px solid #D6D3D1; padding-top: 20px; font: 400 20px "IBM Plex Mono", monospace; color: #57534E; }
+  .bar { height: 10px; background: #E7E5E4; }
+  .bar i { display: block; height: 100%; width: 94%; background: #1C1917; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="lockup">
+    <svg viewBox="0 0 26 20" aria-hidden="true"><path fill-rule="evenodd" d="M0 6H8V14H0Z M8 9H10V11H8Z M10 3H12V17H10Z M12 3H18V5H12Z M12 15H18V17H12Z M18 0H26V8H18Z M18 12H26V20H18Z M20 14V18H24V14Z"/></svg>
+    <span class="wordmark">what-if</span>
+  </div>
+  <h1>Ask closed questions. Get answers your code can branch on.</h1>
+  <p class="sub">A Roundhouse project · MCP server and CLI · Apache-2.0</p>
+  <div class="rule"><span>safe_to_merge 0.94</span><span class="bar"><i></i></span></div>
+</div>
+</body>
+</html>

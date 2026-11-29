@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- Renders one icon SVG edge to edge so `make site/brand` can capture it at the window size.
+     The SVG path comes from the URL fragment, relative to this file. -->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>what-if icon</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden; } img { display: block; width: 100vw; height: 100vh; }</style>
+</head>
+<body>
+<img alt="">
+<script>document.querySelector("img").src = decodeURIComponent(location.hash.slice(1));</script>
+</body>
+</html>

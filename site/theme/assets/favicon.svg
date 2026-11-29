@@ -1,14 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
-  <style>
-    .ink { stroke: #0F5FA8; }
-    .fill { fill: #0F5FA8; }
-    @media (prefers-color-scheme: dark) {
-      .ink { stroke: #62B0F6; }
-      .fill { fill: #62B0F6; }
-    }
-  </style>
-  <path class="ink" d="M5 18V7h8M5 13h10" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect class="fill" x="14" y="4" width="6" height="6"/>
-  <rect class="ink" x="15" y="11" width="5" height="5" stroke-width="2"/>
-  <rect class="fill" x="3" y="17" width="4" height="4"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="what-if"><rect width="256" height="256" fill="#0F5FA8"/><path fill="#FFFFFF" fill-rule="evenodd" transform="translate(24 48) scale(8)" d="M0 6H8V14H0Z M8 9H10V11H8Z M10 3H12V17H10Z M12 3H18V5H12Z M12 15H18V17H12Z M18 0H26V8H18Z M18 12H26V20H18Z M20 14V18H24V14Z"/></svg>

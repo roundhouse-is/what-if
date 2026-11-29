@@ -1,7 +1,8 @@
 {
   "name": "what-if",
-  "version": "1.0.0",
-  "description": "what-if Cerulean Steel and Stone/Zinc theme with self-hosted IBM Plex typography layered over okf-wiki.",
+  "version": "1.1.0",
+  "description": "what-if's cerulean accent over the shared stone and zinc neutrals, with self-hosted IBM Plex, layered over okf-wiki.",
+  "slots": { "head": "head.html" },
   "assets": {
     "tokens.css": { "mode": "replace" },
     "fonts.css": { "mode": "replace" },

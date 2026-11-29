@@ -1,6 +1,6 @@
 # what-if
 
-**Probabilities your code can branch on.**
+**Probabilities your code can branch on.** A [Roundhouse](https://roundhouse.is) project.
 
 `what-if` is a single static Go binary providing an omni-modal Model Context Protocol (MCP) server and developer CLI for System One (`POST /v1/systemone`), OpenAI Decisions (`POST /v1/decisions`), and rerank (`POST /v1/rerank`) endpoints. It treats decision models as bounded sensors: callers pass raw evidence, local media paths, and atomic typed questions, and receive calibrated probabilities, top-two margins, and abstention flags.
 
