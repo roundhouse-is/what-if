@@ -1,5 +1,6 @@
 # November 2026
 
+* **Docs**: [Tighten bundled skill and server instructions media guidance](29-refine-bundled-skill-and-instructions.md) - Updated `skills/what-if/SKILL.md`, `ServerInstructions`, and `decide` tool description for out-of-band media modes, unprovided path discipline, and question/batch rules.
 * **Feature**: [Add environment variable overrides for media and batch limits](29-add-limit-env-vars.md) - Wired `WHAT_IF_MAX_MEDIA_BYTES`, `WHAT_IF_MAX_MEDIA_COUNT`, `WHAT_IF_MAX_ITEMS`, and `WHAT_IF_MAX_PARALLEL` into `internal/config` with `> 0` validation and tests.
 * **Chore**: [Add pre-commit hooks and container-backed golangci-lint](29-add-pre-commit-and-lint.md) - Fixed `staticcheck` `QF1001` in `internal/media/store.go`, added container-backed `make lint` / `make lint/fix` and `make hooks/*`, and configured `.pre-commit-config.yaml`.
 * **Feature**: [Add opt-in remote HTTPS media fetch and authenticated upload endpoints](29-add-remote-media-and-uploads.md) - Added SSRF-safe allowlisted `https://` media fetches, authenticated `POST /_/media` (`os.OpenRoot`, TTL + quotas, `UserID` isolation), and writable `/tmp` in `scratch`.

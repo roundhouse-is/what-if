@@ -49,7 +49,7 @@ func New(svc *decide.Service) *mcp.Server {
 	srv.AddTool(&mcp.Tool{
 		Name:        "decide",
 		Title:       "Decide",
-		Description: "Evaluate one state (with optional scoped media file paths) or a batch items map against 1..400 typed questions in a single pass.",
+		Description: "Evaluate one state (with optional out-of-band media) or a batch items map against 1..400 typed questions in a single pass.",
 		InputSchema: buildDecideSchema(svc.Cfg),
 		Annotations: roAnnotations,
 	}, handleDecide(svc))

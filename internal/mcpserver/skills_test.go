@@ -179,3 +179,48 @@ func TestLoadEmbeddedSkillsWithSubdirs(t *testing.T) {
 		t.Fatalf("unexpected subdir children: %+v", refChildren)
 	}
 }
+
+func TestServerInstructionsMediaModes(t *testing.T) {
+	cases := []struct {
+		name   string
+		upload bool
+		remote bool
+		want   string
+	}{
+		{
+			name: "local_only",
+			want: "- Pass workspace file paths in media; never paste raw base64 payloads or guess unprovided local paths.",
+		},
+		{
+			name:   "upload_only",
+			upload: true,
+			want:   "- Pass workspace file paths or media://<id> handles from POST /_/media in media; never paste raw base64 payloads or guess unprovided local paths.",
+		},
+		{
+			name:   "remote_only",
+			remote: true,
+			want:   "- Pass workspace file paths or allowlisted https:// URLs in media; never paste raw base64 payloads or guess unprovided local paths.",
+		},
+		{
+			name:   "all_modes",
+			upload: true,
+			remote: true,
+			want:   "- Pass workspace file paths, media://<id> handles from POST /_/media, or allowlisted https:// URLs in media; never paste raw base64 payloads or guess unprovided local paths.",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.EnableMediaUpload = tc.upload
+			cfg.AllowRemoteMedia = tc.remote
+			got := ServerInstructions(cfg)
+			if strings.Contains(got, "local media") {
+				t.Fatalf("expected generic 'media' wording without 'local media', got %q", got)
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("missing expected media line %q in instructions:\n%s", tc.want, got)
+			}
+		})
+	}
+}

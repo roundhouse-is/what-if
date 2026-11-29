@@ -10,7 +10,7 @@ import (
 // ServerInstructions builds concise MCP initialization guidance tailored to cfg.
 func ServerInstructions(cfg config.Config) string {
 	var b strings.Builder
-	b.WriteString("what-if evaluates structured, calibrated decisions over state and local media in a single pass.\n")
+	b.WriteString("what-if evaluates structured, calibrated decisions over state and media in a single pass.\n")
 	b.WriteString("Tools:\n")
 	b.WriteString("- decide: Evaluate 1..400 typed questions (noul, choice, score")
 	if cfg.EnableSpans {
@@ -42,7 +42,7 @@ func ServerInstructions(cfg config.Config) string {
 	default:
 		b.WriteString(strings.Join(sources[:len(sources)-1], ", ") + ", or " + sources[len(sources)-1])
 	}
-	b.WriteString(" in media; never paste raw base64 payloads into arguments.\n")
+	b.WriteString(" in media; never paste raw base64 payloads or guess unprovided local paths.\n")
 	b.WriteString("- Respect uncertain=true answers (when confidence is below min_confidence): escalate, ask for missing context, or retry with model=\"accurate\".\n")
 
 	tiers := cfg.ConfiguredTierNames()
