@@ -57,3 +57,11 @@ Rank candidate documents against a query. Calls `POST /v1/rerank` directly and f
 ## `list_deciders`
 
 List configured semantic tiers (`fast`, `accurate`, `omni`) and, unless `lock_tiers = true`, live decision models from `GET /v1/models` (filtering by `caps.decision` or `capabilities` when Roundhouse metadata is present, with fallback to `/typesafe/v1/models` and `/v1/systemone/models`).
+
+## Bundled skill (Skills over MCP)
+
+`what-if` implements the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640) with `directoryRead: true`, embedding [the `what-if` Agent Skill](https://github.com/abn/what-if-mcp/tree/main/skills/what-if/SKILL.md) directly inside the binary:
+
+- Capability negotiation advertises `resources` and `extensions["io.modelcontextprotocol/skills"]`.
+- `skills/list` and `skills/get` expose parsed frontmatter and SHA-256 content digests for `skill://what-if/SKILL.md`.
+- `resources/list`, `resources/read`, and `resources/directory/read` serve `skill://what-if/SKILL.md` (`text/markdown`) and `skill://what-if` cleanly without needing separate disk installation.

@@ -15,6 +15,8 @@ It sends standard HTTP requests (`Authorization: Bearer <key>`) with zero vendor
 | `rerank` | Rank candidate passages via `POST /v1/rerank`, falling back to chunked `noul` checks on endpoints without native rerank |
 | `list_deciders` | Show configured semantic tiers (`fast`, `accurate`, `omni`) and live upstream decision models |
 
+The server also advertises the bundled `what-if` Agent Skill (`skill://what-if/SKILL.md`) via the `io.modelcontextprotocol/skills` extension (`skills/list`, `skills/get`, `resources/directory/read`) and standard MCP resources (`resources/read`) so calling agents can load usage guidance directly from the binary.
+
 ## Quickstart
 
 ### MCP (`stdio`)
