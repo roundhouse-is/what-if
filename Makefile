@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: build clean check check/race docs/check docs/render fmt fmt/check help image image/omni lint site/brand site/build site/clean site/serve test test/race tidy/check vet
+.PHONY: build clean check check/race docs/check docs/render fmt fmt/check help image image/omni lint site/brand site/build site/clean site/serve test test/oauth test/race tidy/check vet
 
 MODULE     := github.com/abn/what-if-mcp
 VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -12,9 +12,11 @@ PODMAN     ?= podman
 GO_IMAGE   ?= docker.io/library/golang:1.26
 OKF_IMAGE  ?= ghcr.io/abn/okf-wiki:latest
 PLAYWRIGHT_IMAGE ?= mcr.microsoft.com/playwright:v1.65.0-noble
-IMAGE      ?= localhost/what-if:dev
-IMAGE_OMNI ?= localhost/what-if:dev-omni
-SITE_PORT  ?= 8791
+IMAGE          ?= localhost/what-if:dev
+IMAGE_OMNI     ?= localhost/what-if:dev-omni
+KEYCLOAK_IMAGE ?= quay.io/keycloak/keycloak:26.8.2
+OAUTH_PORT     ?= 18080
+SITE_PORT      ?= 8791
 
 HOST_GO    := $(shell command -v go 2>/dev/null)
 HOST_OKF   := $(shell command -v okf 2>/dev/null || ([ -x "$(HOME)/.local/bin/okf" ] && echo "$(HOME)/.local/bin/okf"))
@@ -56,7 +58,7 @@ fmt/check: ## Fail if Go source files are not gofmt-formatted
 
 vet: ## Run go vet
 	$(GO_PREP)
-	$(GO) vet ./...
+	$(GO) vet -tags=integration ./...
 
 tidy/check: ## Fail if go.mod/go.sum are not tidy
 	$(GO_PREP)
@@ -76,6 +78,46 @@ test: ## Run fast unit tests (-short)
 test/race: ## Run full test suite with race detector
 	$(GO_PREP)
 	CGO_ENABLED=1 $(GO) test -race ./...
+
+test/oauth: ## Run OAuth 2.1 integration tests against a standalone Keycloak container
+	@set -eu; \
+	cid=$$($(PODMAN) run -d --memory=1536m --memory-swap=1536m --cpus=2 --pids-limit=512 \
+		--security-opt label=disable \
+		-p 127.0.0.1:$(OAUTH_PORT):8080 \
+		-e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+		-e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+		-e JAVA_OPTS_APPEND="-Xms256m -Xmx512m" \
+		-v "$(CURDIR)/internal/mcpserver/testdata:/opt/keycloak/data/import:ro" \
+		$(KEYCLOAK_IMAGE) start-dev --import-realm); \
+	cleanup() { $(PODMAN) rm -f "$$cid" >/dev/null 2>&1 || true; }; \
+	trap cleanup EXIT INT TERM; \
+	ready=0; \
+	for _ in $$(seq 1 90); do \
+		if curl -fsS --max-time 2 "http://127.0.0.1:$(OAUTH_PORT)/realms/what-if/.well-known/openid-configuration" >/dev/null 2>&1; then \
+			ready=1; \
+			break; \
+		fi; \
+		if ! $(PODMAN) inspect -f '{{.State.Running}}' "$$cid" 2>/dev/null | grep -q true; then \
+			break; \
+		fi; \
+		sleep 1; \
+	done; \
+	if [ "$$ready" != "1" ]; then \
+		echo "error: keycloak did not become ready on port $(OAUTH_PORT)"; \
+		$(PODMAN) logs "$$cid" || true; \
+		exit 1; \
+	fi; \
+	if [ -n "$(strip $(HOST_GO))" ]; then \
+		CGO_ENABLED=1 WHAT_IF_KEYCLOAK_URL="http://127.0.0.1:$(OAUTH_PORT)" \
+			$(HOST_GO) test -tags=integration -race -count=1 -v -run TestKeycloakOAuthIntegration ./internal/mcpserver/...; \
+	else \
+		mkdir -p .scratch/gocache .scratch/gomodcache; \
+		CGO_ENABLED=1 $(PODMAN) run --rm --network=host --memory=4g --memory-swap=4g --cpus=4 --pids-limit=256 \
+			-v "$(CURDIR):/src:Z" -w /src \
+			-e CGO_ENABLED=1 -e GOCACHE=/src/.scratch/gocache -e GOMODCACHE=/src/.scratch/gomodcache \
+			-e WHAT_IF_KEYCLOAK_URL="http://127.0.0.1:$(OAUTH_PORT)" \
+			$(GO_IMAGE) go test -tags=integration -race -count=1 -v -run TestKeycloakOAuthIntegration ./internal/mcpserver/...; \
+	fi
 
 check: fmt/check vet tidy/check test docs/check ## Run format, vet, tidy, fast tests, and OKF validation
 

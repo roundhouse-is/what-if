@@ -39,7 +39,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: |
-          go vet ./...
+          go vet -tags=integration ./...
           go mod tidy -diff
 
   lint:
@@ -67,6 +67,18 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: CGO_ENABLED=1 go test -race -v ./...
+
+  oauth-integration:
+    name: oauth integration (keycloak)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: PODMAN=docker make test/oauth
 
   docs:
     name: docs (OKF v0.2)

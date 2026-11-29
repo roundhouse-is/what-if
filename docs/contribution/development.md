@@ -15,6 +15,7 @@ The `Makefile` uses host `go` when available and transparently falls back to a c
 ```bash
 make check        # fmt/check, vet, tidy/check, fast tests, okf validate
 make check/race   # full -race test suite + okf validate
+make test/oauth   # OAuth 2.1 integration tests against standalone Keycloak container
 make build        # compile static ./bin/what-if binary
 make site/build   # render OKF docs and assemble Cloudflare site/dist
 make site/brand   # re-render og.png and PNG icons from site/brand (Playwright container)
