@@ -123,4 +123,5 @@ jobs:
 
           podman build -f Containerfile --target omni -t localhost/what-if:ci-omni .
           podman run --rm localhost/what-if:ci-omni version
-          podman run --rm --entrypoint ffmpeg localhost/what-if:ci-omni -version | head -n 1
+          ffmpeg_ver="$(podman run --rm --entrypoint ffmpeg localhost/what-if:ci-omni -version)"
+          printf '%s\n' "${ffmpeg_ver%%$'\n'*}"
