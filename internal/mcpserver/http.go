@@ -43,25 +43,56 @@ func NewHTTPHandler(svc *decide.Service) http.Handler {
 		return New(svc)
 	}, &mcp.StreamableHTTPOptions{}))
 
+	var verifier *auth.Verifier
 	if svc.Cfg.Auth.OAuthEnabled() {
 		prmHandler := protectedResourceMetadataHandler(svc.Cfg.Auth)
 		mux.Handle("/.well-known/oauth-protected-resource", prmHandler)
 		mux.Handle("/.well-known/oauth-protected-resource/_/mcp", prmHandler)
-
-		verifier := auth.NewVerifier(svc.Cfg.Auth, svc.Cfg.ServerToken, nil)
-		mcpHandler = oauthMiddleware(svc.Cfg, verifier, mcpHandler)
-	} else if strings.TrimSpace(svc.Cfg.ServerToken) != "" {
-		mcpHandler = bearerMiddleware(svc.Cfg.ServerToken, mcpHandler)
-	} else if svc.Cfg.Auth.Passthrough {
-		mcpHandler = passthroughRequireMiddleware(svc.Cfg.Auth, mcpHandler)
+		verifier = auth.NewVerifier(svc.Cfg.Auth, svc.Cfg.ServerToken, nil)
 	}
 
-	mux.Handle("/_/mcp", mcpHandler)
+	mux.Handle("/_/mcp", wrapHTTPAuth(svc.Cfg, verifier, mcpHandler))
+
+	if svc.Cfg.EnableMediaUpload {
+		var uploadHandler http.Handler
+		if err := svc.InitUploadStore(); err != nil {
+			uploadHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeJSONError(w, http.StatusServiceUnavailable, "media_error", "media upload store unavailable")
+			})
+		} else {
+			uploadHandler = newMediaHTTPMux(svc)
+		}
+		authedMedia := wrapHTTPAuth(svc.Cfg, verifier, uploadHandler)
+		mux.Handle("POST /_/media", authedMedia)
+		mux.Handle("DELETE /_/media/{id}", authedMedia)
+	}
 	return mux
+}
+
+func wrapHTTPAuth(cfg config.Config, verifier *auth.Verifier, next http.Handler) http.Handler {
+	if cfg.Auth.OAuthEnabled() && verifier != nil {
+		return oauthMiddleware(cfg, verifier, next)
+	}
+	if strings.TrimSpace(cfg.ServerToken) != "" {
+		return bearerMiddleware(cfg.ServerToken, next)
+	}
+	if cfg.Auth.Passthrough {
+		return passthroughRequireMiddleware(cfg.Auth, next)
+	}
+	return next
 }
 
 // ServeHTTP listens on listenAddr and serves Streamable HTTP MCP until ctx closes.
 func ServeHTTP(ctx context.Context, svc *decide.Service, listenAddr string) error {
+	if svc.Cfg.EnableMediaUpload && !svc.Cfg.HTTPAuthEnabled() && !isLoopbackListen(listenAddr) {
+		return fmt.Errorf("refusing to serve enable_media_upload on non-loopback %s without HTTP authentication (server_token, auth, or passthrough)", listenAddr)
+	}
+	if svc.Cfg.EnableMediaUpload {
+		if err := svc.InitUploadStore(); err != nil {
+			return err
+		}
+		defer func() { _ = svc.Close() }()
+	}
 	if !svc.Cfg.HTTPAuthEnabled() && !isLoopbackListen(listenAddr) {
 		fmt.Fprintf(os.Stderr, "what-if: warning: serving %s without HTTP authentication (server_token, auth, or passthrough)\n", listenAddr)
 	}

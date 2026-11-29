@@ -22,7 +22,8 @@ COPY skills/ ./skills/
 RUN GOARCH="${TARGETARCH:-$(go env GOARCH)}" CGO_ENABLED=0 GOOS="${TARGETOS}" \
     go build -trimpath \
     -ldflags="-s -w -X github.com/roundhouse-is/what-if/internal/version.Version=${VERSION} -X github.com/roundhouse-is/what-if/internal/version.Commit=${COMMIT} -X github.com/roundhouse-is/what-if/internal/version.Date=${DATE}" \
-    -o /out/what-if ./cmd/what-if
+    -o /out/what-if ./cmd/what-if && \
+    mkdir -p /out/tmp && chmod 1777 /out/tmp
 
 FROM docker.io/library/alpine:3.24 AS omni
 
@@ -55,6 +56,7 @@ LABEL org.opencontainers.image.title="what-if" \
       org.opencontainers.image.version="${VERSION}"
 
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=builder --chown=65532:65532 /out/tmp /tmp
 COPY --from=builder /out/what-if /what-if
 
 USER 65532:65532

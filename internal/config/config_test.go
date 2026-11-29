@@ -326,3 +326,68 @@ func TestDefaultConfigPath(t *testing.T) {
 		t.Fatalf("windows fallback = %q", got)
 	}
 }
+
+func TestRemoteMediaAndUploadConfig(t *testing.T) {
+	clearWhatIfEnv(t)
+
+	cfg := Default()
+	if cfg.AllowRemoteMedia || cfg.EnableMediaUpload {
+		t.Fatalf("expected remote media and uploads to be disabled by default: %+v", cfg)
+	}
+
+	// allow_remote_media without allowlist must fail.
+	badRemote := Default()
+	badRemote.AllowRemoteMedia = true
+	if err := badRemote.Validate(); err == nil {
+		t.Fatal("expected error when allow_remote_media=true with empty remote_media_allow_hosts")
+	}
+
+	// Wildcard or malformed allowlist patterns must fail.
+	for _, pat := range []string{"*", "*.", "https://cdn.example.com", "a.*.example.com", "cdn.example.com:8443"} {
+		c := Default()
+		c.AllowRemoteMedia = true
+		c.RemoteMediaAllowHosts = []string{pat}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("expected error for invalid host pattern %q", pat)
+		}
+	}
+
+	// Upload total cap smaller than max_media_bytes must fail when enabled.
+	badQuota := Default()
+	badQuota.EnableMediaUpload = true
+	badQuota.MediaUploadMaxTotalBytes = 1024
+	if err := badQuota.Validate(); err == nil {
+		t.Fatal("expected error when media_upload_max_total_bytes < max_media_bytes")
+	}
+
+	// Valid env overrides normalize cleanly and populate Redacted().
+	t.Setenv("WHAT_IF_ALLOW_REMOTE_MEDIA", "true")
+	t.Setenv("WHAT_IF_REMOTE_MEDIA_ALLOW_HOSTS", "ASSETS.EXAMPLE.COM., *.s3.amazonaws.com")
+	t.Setenv("WHAT_IF_REMOTE_MEDIA_TIMEOUT", "22s")
+	t.Setenv("WHAT_IF_ENABLE_MEDIA_UPLOAD", "true")
+	t.Setenv("WHAT_IF_MEDIA_UPLOAD_TTL", "10m")
+	t.Setenv("WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES", "67108864")
+	t.Setenv("WHAT_IF_MEDIA_UPLOAD_MAX_COUNT", "64")
+
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	loaded, err := Load("")
+	if err != nil {
+		t.Fatalf("Load env failed: %v", err)
+	}
+	if !loaded.AllowRemoteMedia || !loaded.EnableMediaUpload {
+		t.Fatalf("expected both flags enabled: %+v", loaded)
+	}
+	if len(loaded.RemoteMediaAllowHosts) != 2 || loaded.RemoteMediaAllowHosts[0] != "assets.example.com" || loaded.RemoteMediaAllowHosts[1] != "*.s3.amazonaws.com" {
+		t.Fatalf("unexpected normalized hosts: %+v", loaded.RemoteMediaAllowHosts)
+	}
+	if loaded.RemoteMediaTimeout.Duration != 22*time.Second || loaded.MediaUploadTTL.Duration != 10*time.Minute {
+		t.Fatalf("unexpected timeouts: %+v", loaded)
+	}
+	if loaded.MediaUploadMaxTotalBytes != 67108864 || loaded.MediaUploadMaxCount != 64 {
+		t.Fatalf("unexpected upload quotas: %+v", loaded)
+	}
+	red := loaded.Redacted()
+	if red["allow_remote_media"] != true || red["enable_media_upload"] != true || red["media_upload_ttl"] != "10m0s" {
+		t.Fatalf("unexpected Redacted snapshot: %+v", red)
+	}
+}

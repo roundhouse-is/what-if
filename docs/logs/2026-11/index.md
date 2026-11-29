@@ -1,5 +1,6 @@
 # November 2026
 
+* **Feature**: [Add opt-in remote HTTPS media fetch and authenticated upload endpoints](29-add-remote-media-and-uploads.md) - Added SSRF-safe allowlisted `https://` media fetches, authenticated `POST /_/media` (`os.OpenRoot`, TTL + quotas, `UserID` isolation), and writable `/tmp` in `scratch`.
 * **Feature**: [Add Windows builds, CI coverage, and path handling](29-add-windows-support.md) - Added `windows/amd64` and `windows/arm64` zip archives, native Windows CI, Windows `file://` URI and `%AppData%` config resolution, and `.gitattributes` LF rules.
 * **Migration**: [Migrate repository to roundhouse-is/what-if and add release automation](29-migrate-repo-and-release-automation.md) - Switched module and site URLs to `roundhouse-is/what-if`, upgraded dependencies, pinned Action SHAs, and added Dependabot and Release Please.
 * **Feature**: [Add composable OAuth 2.1 Resource Server and caller key pass-through](29-add-oauth-and-passthrough-auth.md) - Composable static bearer, JWKS/JWT + RFC 7662 OAuth 2.1 Resource Server auth, RFC 9728 discovery metadata, and same-origin caller key pass-through.

@@ -26,7 +26,23 @@ func ServerInstructions(cfg config.Config) string {
 	b.WriteString(".\n\n")
 	b.WriteString("Rules:\n")
 	b.WriteString("- Batch independent checks into one questions map instead of making sequential single-question calls.\n")
-	b.WriteString("- Pass local file paths in media; never paste raw base64 payloads into arguments.\n")
+	sources := []string{"workspace file paths"}
+	if cfg.EnableMediaUpload {
+		sources = append(sources, "media://<id> handles from POST /_/media")
+	}
+	if cfg.AllowRemoteMedia {
+		sources = append(sources, "allowlisted https:// URLs")
+	}
+	b.WriteString("- Pass ")
+	switch len(sources) {
+	case 1:
+		b.WriteString(sources[0])
+	case 2:
+		b.WriteString(sources[0] + " or " + sources[1])
+	default:
+		b.WriteString(strings.Join(sources[:len(sources)-1], ", ") + ", or " + sources[len(sources)-1])
+	}
+	b.WriteString(" in media; never paste raw base64 payloads into arguments.\n")
 	b.WriteString("- Respect uncertain=true answers (when confidence is below min_confidence): escalate, ask for missing context, or retry with model=\"accurate\".\n")
 
 	tiers := cfg.ConfiguredTierNames()

@@ -16,18 +16,22 @@ import (
 )
 
 const (
-	DefaultBaseURL                 = "http://127.0.0.1:7700"
-	DefaultWire                    = "auto"
-	DefaultMaxMediaBytes           = int64(25 << 20) // 25 MiB
-	DefaultMaxMediaCount           = 8
-	DefaultMaxItems                = 200
-	DefaultMaxParallel             = 8
-	DefaultTimeout                 = 60 * time.Second
-	DefaultFFmpegTimeout           = 15 * time.Second
-	DefaultAuthClockSkew           = 30 * time.Second
-	DefaultJWKSCacheTTL            = 15 * time.Minute
-	DefaultIntrospectionCacheTTL   = 30 * time.Second
-	DefaultIntrospectionAuthMethod = "client_secret_basic"
+	DefaultBaseURL                  = "http://127.0.0.1:7700"
+	DefaultWire                     = "auto"
+	DefaultMaxMediaBytes            = int64(25 << 20) // 25 MiB
+	DefaultMaxMediaCount            = 8
+	DefaultRemoteMediaTimeout       = 15 * time.Second
+	DefaultMediaUploadTTL           = 15 * time.Minute
+	DefaultMediaUploadMaxTotalBytes = int64(256 << 20) // 256 MiB
+	DefaultMediaUploadMaxCount      = 128
+	DefaultMaxItems                 = 200
+	DefaultMaxParallel              = 8
+	DefaultTimeout                  = 60 * time.Second
+	DefaultFFmpegTimeout            = 15 * time.Second
+	DefaultAuthClockSkew            = 30 * time.Second
+	DefaultJWKSCacheTTL             = 15 * time.Minute
+	DefaultIntrospectionCacheTTL    = 30 * time.Second
+	DefaultIntrospectionAuthMethod  = "client_secret_basic"
 )
 
 // TierOrder defines canonical display and enum ordering for semantic tiers.
@@ -111,30 +115,38 @@ func (a AuthConfig) EffectivePassthroughHeader(hasInboundAuth bool) string {
 
 // Config holds runtime configuration after precedence resolution.
 type Config struct {
-	ConfigPath      string                `toml:"-"`
-	BaseURL         string                `toml:"base_url"`
-	APIKey          string                `toml:"api_key"`
-	APIKeyEnv       string                `toml:"api_key_env"`
-	APIKeyFile      string                `toml:"api_key_file"`
-	Wire            string                `toml:"wire"`
-	MinConfidence   float64               `toml:"min_confidence"`
-	AllowModels     []string              `toml:"allow_models"`
-	LockTiers       bool                  `toml:"lock_tiers"`
-	EnableSpans     bool                  `toml:"enable_spans"`
-	MediaRoots      []string              `toml:"media_roots"`
-	MaxMediaBytes   int64                 `toml:"max_media_bytes"`
-	MaxMediaCount   int                   `toml:"max_media_count"`
-	MaxItems        int                   `toml:"max_items"`
-	MaxParallel     int                   `toml:"max_parallel"`
-	Timeout         Duration              `toml:"timeout"`
-	FFmpegPath      string                `toml:"ffmpeg_path"`
-	FFmpegTimeout   Duration              `toml:"ffmpeg_timeout"`
-	ServerToken     string                `toml:"server_token"`
-	ServerTokenEnv  string                `toml:"server_token_env"`
-	ServerTokenFile string                `toml:"server_token_file"`
-	Auth            AuthConfig            `toml:"auth"`
-	ModelOverride   string                `toml:"-"`
-	Tiers           map[string]TierConfig `toml:"tiers"`
+	ConfigPath               string                `toml:"-"`
+	BaseURL                  string                `toml:"base_url"`
+	APIKey                   string                `toml:"api_key"`
+	APIKeyEnv                string                `toml:"api_key_env"`
+	APIKeyFile               string                `toml:"api_key_file"`
+	Wire                     string                `toml:"wire"`
+	MinConfidence            float64               `toml:"min_confidence"`
+	AllowModels              []string              `toml:"allow_models"`
+	LockTiers                bool                  `toml:"lock_tiers"`
+	EnableSpans              bool                  `toml:"enable_spans"`
+	MediaRoots               []string              `toml:"media_roots"`
+	MaxMediaBytes            int64                 `toml:"max_media_bytes"`
+	MaxMediaCount            int                   `toml:"max_media_count"`
+	AllowRemoteMedia         bool                  `toml:"allow_remote_media"`
+	RemoteMediaAllowHosts    []string              `toml:"remote_media_allow_hosts"`
+	RemoteMediaTimeout       Duration              `toml:"remote_media_timeout"`
+	EnableMediaUpload        bool                  `toml:"enable_media_upload"`
+	MediaUploadDir           string                `toml:"media_upload_dir"`
+	MediaUploadTTL           Duration              `toml:"media_upload_ttl"`
+	MediaUploadMaxTotalBytes int64                 `toml:"media_upload_max_total_bytes"`
+	MediaUploadMaxCount      int                   `toml:"media_upload_max_count"`
+	MaxItems                 int                   `toml:"max_items"`
+	MaxParallel              int                   `toml:"max_parallel"`
+	Timeout                  Duration              `toml:"timeout"`
+	FFmpegPath               string                `toml:"ffmpeg_path"`
+	FFmpegTimeout            Duration              `toml:"ffmpeg_timeout"`
+	ServerToken              string                `toml:"server_token"`
+	ServerTokenEnv           string                `toml:"server_token_env"`
+	ServerTokenFile          string                `toml:"server_token_file"`
+	Auth                     AuthConfig            `toml:"auth"`
+	ModelOverride            string                `toml:"-"`
+	Tiers                    map[string]TierConfig `toml:"tiers"`
 }
 
 // HTTPAuthEnabled reports whether inbound HTTP requests require static, OAuth, or pass-through auth.
@@ -155,17 +167,21 @@ type ResolvedTarget struct {
 // Default returns baseline runtime configuration.
 func Default() Config {
 	return Config{
-		BaseURL:       DefaultBaseURL,
-		Wire:          DefaultWire,
-		MinConfidence: 0,
-		MediaRoots:    []string{"."},
-		MaxMediaBytes: DefaultMaxMediaBytes,
-		MaxMediaCount: DefaultMaxMediaCount,
-		MaxItems:      DefaultMaxItems,
-		MaxParallel:   DefaultMaxParallel,
-		Timeout:       Duration{Duration: DefaultTimeout},
-		FFmpegPath:    "ffmpeg",
-		FFmpegTimeout: Duration{Duration: DefaultFFmpegTimeout},
+		BaseURL:                  DefaultBaseURL,
+		Wire:                     DefaultWire,
+		MinConfidence:            0,
+		MediaRoots:               []string{"."},
+		MaxMediaBytes:            DefaultMaxMediaBytes,
+		MaxMediaCount:            DefaultMaxMediaCount,
+		RemoteMediaTimeout:       Duration{Duration: DefaultRemoteMediaTimeout},
+		MediaUploadTTL:           Duration{Duration: DefaultMediaUploadTTL},
+		MediaUploadMaxTotalBytes: DefaultMediaUploadMaxTotalBytes,
+		MediaUploadMaxCount:      DefaultMediaUploadMaxCount,
+		MaxItems:                 DefaultMaxItems,
+		MaxParallel:              DefaultMaxParallel,
+		Timeout:                  Duration{Duration: DefaultTimeout},
+		FFmpegPath:               "ffmpeg",
+		FFmpegTimeout:            Duration{Duration: DefaultFFmpegTimeout},
 		Auth: AuthConfig{
 			IntrospectionAuthMethod: DefaultIntrospectionAuthMethod,
 			ClockSkew:               Duration{Duration: DefaultAuthClockSkew},
@@ -299,6 +315,54 @@ func applyEnv(cfg *Config) error {
 		if len(cleaned) > 0 {
 			cfg.MediaRoots = cleaned
 		}
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_ALLOW_REMOTE_MEDIA"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_ALLOW_REMOTE_MEDIA %q: %w", v, err)
+		}
+		cfg.AllowRemoteMedia = b
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_REMOTE_MEDIA_ALLOW_HOSTS"); ok {
+		cfg.RemoteMediaAllowHosts = splitCSV(v)
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_REMOTE_MEDIA_TIMEOUT"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_REMOTE_MEDIA_TIMEOUT %q: %w", v, err)
+		}
+		cfg.RemoteMediaTimeout = Duration{Duration: d}
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_ENABLE_MEDIA_UPLOAD"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_ENABLE_MEDIA_UPLOAD %q: %w", v, err)
+		}
+		cfg.EnableMediaUpload = b
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_MEDIA_UPLOAD_DIR"); ok {
+		cfg.MediaUploadDir = strings.TrimSpace(v)
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_MEDIA_UPLOAD_TTL"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_MEDIA_UPLOAD_TTL %q: %w", v, err)
+		}
+		cfg.MediaUploadTTL = Duration{Duration: d}
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES"); ok && strings.TrimSpace(v) != "" {
+		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES %q: %w", v, err)
+		}
+		cfg.MediaUploadMaxTotalBytes = n
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_MEDIA_UPLOAD_MAX_COUNT"); ok && strings.TrimSpace(v) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_MEDIA_UPLOAD_MAX_COUNT %q: %w", v, err)
+		}
+		cfg.MediaUploadMaxCount = n
 	}
 	if v, ok := os.LookupEnv("WHAT_IF_SERVER_TOKEN"); ok {
 		cfg.ServerToken = strings.TrimSpace(v)
@@ -502,6 +566,30 @@ func (c *Config) Validate() error {
 	if len(c.MediaRoots) == 0 {
 		c.MediaRoots = []string{"."}
 	}
+	if c.RemoteMediaTimeout.Duration <= 0 {
+		c.RemoteMediaTimeout = Duration{Duration: DefaultRemoteMediaTimeout}
+	}
+	normHosts, err := normalizeRemoteMediaAllowHosts(c.RemoteMediaAllowHosts)
+	if err != nil {
+		return err
+	}
+	c.RemoteMediaAllowHosts = normHosts
+	if c.AllowRemoteMedia && len(c.RemoteMediaAllowHosts) == 0 {
+		return errors.New("allow_remote_media requires non-empty remote_media_allow_hosts")
+	}
+	if c.MediaUploadTTL.Duration <= 0 {
+		c.MediaUploadTTL = Duration{Duration: DefaultMediaUploadTTL}
+	}
+	if c.MediaUploadMaxTotalBytes <= 0 {
+		c.MediaUploadMaxTotalBytes = DefaultMediaUploadMaxTotalBytes
+	}
+	if c.MediaUploadMaxCount <= 0 {
+		c.MediaUploadMaxCount = DefaultMediaUploadMaxCount
+	}
+	c.MediaUploadDir = strings.TrimSpace(c.MediaUploadDir)
+	if c.EnableMediaUpload && c.MediaUploadMaxTotalBytes < c.MaxMediaBytes {
+		return fmt.Errorf("media_upload_max_total_bytes (%d) must be >= max_media_bytes (%d)", c.MediaUploadMaxTotalBytes, c.MaxMediaBytes)
+	}
 
 	for name, tc := range c.Tiers {
 		if !slices.Contains(TierOrder, name) {
@@ -522,6 +610,28 @@ func (c *Config) Validate() error {
 		return err
 	}
 	return nil
+}
+
+func normalizeRemoteMediaAllowHosts(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		p := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(entry)), ".")
+		if p == "" || p == "*" || p == "*." || strings.ContainsAny(p, " \t\r\n/:@\\") {
+			return nil, fmt.Errorf("invalid remote_media_allow_hosts entry %q", entry)
+		}
+		if rest, ok := strings.CutPrefix(p, "*."); ok {
+			if rest == "" || strings.Contains(rest, "*") {
+				return nil, fmt.Errorf("invalid remote_media_allow_hosts wildcard %q", entry)
+			}
+		} else if strings.Contains(p, "*") {
+			return nil, fmt.Errorf("invalid remote_media_allow_hosts wildcard %q: only leading '*.' is supported", entry)
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 func (a *AuthConfig) validate() error {
@@ -739,22 +849,30 @@ func (c Config) Redacted() map[string]any {
 	}
 
 	return map[string]any{
-		"config_path":      c.ConfigPath,
-		"base_url":         c.BaseURL,
-		"api_key_set":      c.APIKey != "",
-		"wire":             c.Wire,
-		"min_confidence":   c.MinConfidence,
-		"allow_models":     c.AllowModels,
-		"lock_tiers":       c.LockTiers,
-		"enable_spans":     c.EnableSpans,
-		"media_roots":      c.MediaRoots,
-		"max_media_bytes":  c.MaxMediaBytes,
-		"max_media_count":  c.MaxMediaCount,
-		"max_items":        c.MaxItems,
-		"max_parallel":     c.MaxParallel,
-		"timeout":          c.Timeout.String(),
-		"ffmpeg_path":      c.FFmpegPath,
-		"server_token_set": c.ServerToken != "",
+		"config_path":                  c.ConfigPath,
+		"base_url":                     c.BaseURL,
+		"api_key_set":                  c.APIKey != "",
+		"wire":                         c.Wire,
+		"min_confidence":               c.MinConfidence,
+		"allow_models":                 c.AllowModels,
+		"lock_tiers":                   c.LockTiers,
+		"enable_spans":                 c.EnableSpans,
+		"media_roots":                  c.MediaRoots,
+		"max_media_bytes":              c.MaxMediaBytes,
+		"max_media_count":              c.MaxMediaCount,
+		"allow_remote_media":           c.AllowRemoteMedia,
+		"remote_media_allow_hosts":     c.RemoteMediaAllowHosts,
+		"remote_media_timeout":         c.RemoteMediaTimeout.String(),
+		"enable_media_upload":          c.EnableMediaUpload,
+		"media_upload_dir_set":         strings.TrimSpace(c.MediaUploadDir) != "",
+		"media_upload_ttl":             c.MediaUploadTTL.String(),
+		"media_upload_max_total_bytes": c.MediaUploadMaxTotalBytes,
+		"media_upload_max_count":       c.MediaUploadMaxCount,
+		"max_items":                    c.MaxItems,
+		"max_parallel":                 c.MaxParallel,
+		"timeout":                      c.Timeout.String(),
+		"ffmpeg_path":                  c.FFmpegPath,
+		"server_token_set":             c.ServerToken != "",
 		"auth": map[string]any{
 			"oauth_enabled":             c.Auth.OAuthEnabled(),
 			"resource":                  c.Auth.Resource,

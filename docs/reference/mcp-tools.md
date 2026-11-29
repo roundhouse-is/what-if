@@ -16,7 +16,7 @@ Evaluate one `state` (with optional `media` file paths) or a batch map of `items
 |---|---|---|---|
 | `state` | `string \| object \| array \| null` | Conditional | Required unless `items` or `media` is non-empty |
 | `questions` | `map<id, Question>` | Yes | Keys are local labels; 1 to 400 questions |
-| `media` | `array<string \| {path, kind?}>` | No | Workspace-scoped paths or `file://` URIs (`image`, `audio`, `video`, `file`) |
+| `media` | `array<string \| {path, kind?}>` | No | Workspace-scoped paths or `file://` URIs; also `media://<id>` when `enable_media_upload = true` and allowlisted `https://` URLs when `allow_remote_media = true` (`image`, `audio`, `video`, `file`) |
 | `items` | `map<id, any>` | No | Batch records (up to `max_items`); sent as `{"item": record, "context": state?}` |
 | `model` | `string` | No | Omit for auto (`fast` or `omni`); accepts tier names or raw model ID (unless locked) |
 | `min_confidence` | `number` | No | Override abstention floor in `[0, 1]` |

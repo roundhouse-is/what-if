@@ -295,6 +295,7 @@ func rejectUnknownKeys(raw map[string]json.RawMessage, allowed ...string) error 
 }
 
 func callContext(ctx context.Context, cfg config.Config, extra *mcp.RequestExtra) context.Context {
+	ctx = media.WithOwner(ctx, callerOwner(ctx, extra, cfg))
 	if !cfg.Auth.Passthrough || extra == nil || extra.Header == nil {
 		return ctx
 	}
@@ -355,7 +356,7 @@ func buildDecideSchema(cfg config.Config) map[string]any {
 		"state": map[string]any{
 			"description": "Structured JSON value, string, or null representing the evaluation subject.",
 		},
-		"media":     mediaArraySchema(),
+		"media":     mediaArraySchema(cfg),
 		"items":     itemsSchema(cfg),
 		"questions": questionsSchema(cfg),
 		"model":     modelPropertySchema(cfg),
@@ -398,7 +399,7 @@ func buildWhatIfSchema(cfg config.Config) map[string]any {
 					"properties": map[string]any{
 						"state": map[string]any{"description": "Explicit scenario state replacing base_state."},
 						"patch": map[string]any{"description": "RFC 7396 JSON merge patch applied over base_state."},
-						"media": mediaArraySchema(),
+						"media": mediaArraySchema(cfg),
 						"model": modelPropertySchema(cfg),
 					},
 				},
@@ -488,10 +489,17 @@ func modelPropertySchema(cfg config.Config) map[string]any {
 	}
 }
 
-func mediaArraySchema() map[string]any {
+func mediaArraySchema(cfg config.Config) map[string]any {
+	sources := []string{"local paths inside media_roots"}
+	if cfg.EnableMediaUpload {
+		sources = append(sources, "uploaded media://<id> handles")
+	}
+	if cfg.AllowRemoteMedia {
+		sources = append(sources, "allowlisted https:// URLs")
+	}
 	return map[string]any{
 		"type":        "array",
-		"description": "Optional local media paths or {path, kind?} objects within configured media_roots.",
+		"description": "Optional media references (" + strings.Join(sources, ", ") + ") or {path, kind?} objects.",
 		"items": map[string]any{
 			"oneOf": []any{
 				map[string]any{"type": "string"},

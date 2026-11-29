@@ -43,12 +43,20 @@ type Service struct {
 
 // NewService constructs a Service wired with default media loader and HTTP client from cfg.
 func NewService(cfg config.Config) *Service {
+	var remote *media.RemoteFetcher
+	if cfg.AllowRemoteMedia {
+		remote = &media.RemoteFetcher{
+			AllowHosts: cfg.RemoteMediaAllowHosts,
+			Timeout:    cfg.RemoteMediaTimeout.Duration,
+		}
+	}
 	return &Service{
 		Cfg: cfg,
 		Loader: media.Loader{
 			Roots:    cfg.MediaRoots,
 			MaxBytes: cfg.MaxMediaBytes,
 			MaxCount: cfg.MaxMediaCount,
+			Remote:   remote,
 			Transcoder: media.FFmpegTranscoder{
 				Binary:  cfg.FFmpegPath,
 				Timeout: cfg.FFmpegTimeout.Duration,
@@ -56,6 +64,34 @@ func NewService(cfg config.Config) *Service {
 		},
 		Wire: wire.NewClient(cfg.Timeout.Duration),
 	}
+}
+
+// InitUploadStore initializes the ephemeral media upload store when enable_media_upload is enabled.
+func (s *Service) InitUploadStore() error {
+	if !s.Cfg.EnableMediaUpload || s.Loader.Uploads != nil {
+		return nil
+	}
+	store, err := media.NewUploadStore(media.UploadStoreConfig{
+		Dir:           s.Cfg.MediaUploadDir,
+		TTL:           s.Cfg.MediaUploadTTL.Duration,
+		MaxTotalBytes: s.Cfg.MediaUploadMaxTotalBytes,
+		MaxCount:      s.Cfg.MediaUploadMaxCount,
+	})
+	if err != nil {
+		return err
+	}
+	s.Loader.Uploads = store
+	return nil
+}
+
+// Close releases background resources held by s, including any ephemeral media upload store.
+func (s *Service) Close() error {
+	if s.Loader.Uploads != nil {
+		err := s.Loader.Uploads.Close()
+		s.Loader.Uploads = nil
+		return err
+	}
+	return nil
 }
 
 // DecideRequest covers single-state and batch-items decision evaluation.

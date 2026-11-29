@@ -16,6 +16,7 @@ func newMCPCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = svc.Close() }()
 			return mcpserver.RunStdio(cmd.Context(), svc)
 		},
 	}
@@ -33,6 +34,7 @@ func newServeCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = svc.Close() }()
 			return mcpserver.ServeHTTP(cmd.Context(), svc, listen)
 		},
 	}

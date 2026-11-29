@@ -49,6 +49,8 @@ WHAT_IF_AUTH_PASSTHROUGH=true \
 ```
 
 - MCP Streamable HTTP endpoint: `http://127.0.0.1:8790/_/mcp`
+- Optional ephemeral media uploads (when `WHAT_IF_ENABLE_MEDIA_UPLOAD=true`): `POST /_/media` (raw binary or `multipart/form-data` `file` field, returns `{"uri":"media://<id>",...}`) and `DELETE /_/media/{id}` behind the same inbound auth. External session sandboxes such as `agentfs mount` can also be exposed directly via `WHAT_IF_MEDIA_ROOTS`.
+- Optional remote presigned URLs: set `WHAT_IF_ALLOW_REMOTE_MEDIA=true` and `WHAT_IF_REMOTE_MEDIA_ALLOW_HOSTS="cdn.example.com"` to permit SSRF-checked `https://` URLs in `media[]`.
 - RFC 9728 Protected Resource Metadata (when OAuth is enabled): `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/_/mcp`
 - Liveness check: `http://127.0.0.1:8790/healthz`
 - With both inbound auth (`server_token` or `[auth]`) and `WHAT_IF_AUTH_PASSTHROUGH=true`, clients send their MCP token in `Authorization: Bearer ...` and their upstream API key in `X-Upstream-API-Key`. With pass-through alone, callers send their upstream key in `Authorization: Bearer ...`.

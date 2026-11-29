@@ -180,6 +180,8 @@ type Loader struct {
 	MaxBytes   int64
 	MaxCount   int
 	Transcoder AudioTranscoder
+	Remote     *RemoteFetcher
+	Uploads    *UploadStore
 }
 
 // LoadAll validates and reads a list of media Inputs.
@@ -196,9 +198,16 @@ func (l Loader) LoadAll(ctx context.Context, inputs []Input) ([]Part, error) {
 		maxBytes = 25 << 20
 	}
 
-	roots, err := l.resolveRoots()
-	if err != nil {
-		return nil, err
+	var roots []string
+	for _, in := range inputs {
+		if needsLocalRoot(in.Path) {
+			var err error
+			roots, err = l.resolveRoots()
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
 	}
 
 	parts := make([]Part, 0, len(inputs))
@@ -238,7 +247,42 @@ func (l Loader) resolveRoots() ([]string, error) {
 	return resolved, nil
 }
 
+func needsLocalRoot(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return !strings.HasPrefix(lower, "data:") &&
+		!strings.HasPrefix(lower, "http://") &&
+		!strings.HasPrefix(lower, "https://") &&
+		!strings.HasPrefix(lower, "media://")
+}
+
+func validateKindAndMIME(sourceLabel, declaredKind, sniffedKind, mime string) (string, error) {
+	if declaredKind != "" && declaredKind != sniffedKind {
+		// Allow explicit audio override on container formats such as .webm or .mp4.
+		if declaredKind == "audio" && (mime == "video/webm" || mime == "video/mp4" || mime == "video/x-matroska") {
+			return "audio", nil
+		}
+		return "", fmt.Errorf("media %s declared kind %q but file signature is %s (%s)", sourceLabel, declaredKind, mime, sniffedKind)
+	}
+	return sniffedKind, nil
+}
+
 func (l Loader) loadOne(ctx context.Context, roots []string, in Input, maxBytes int64) (Part, error) {
+	trimmed := strings.TrimSpace(in.Path)
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "media://") {
+		if l.Uploads == nil {
+			return Part{}, errors.New("media uploads are disabled; set enable_media_upload=true to accept media:// handles")
+		}
+		id := trimmed[len("media://"):]
+		return l.Uploads.Load(ctx, id, OwnerFromContext(ctx), in.Kind, maxBytes, l.Transcoder)
+	}
+	if strings.HasPrefix(lower, "https://") {
+		if l.Remote == nil {
+			return Part{}, errors.New("remote HTTP URLs are not accepted in media; enable allow_remote_media with remote_media_allow_hosts or pass a local file path")
+		}
+		return l.Remote.Fetch(ctx, trimmed, in.Kind, maxBytes, l.Transcoder)
+	}
+
 	rawPath, err := parseLocalPath(in.Path)
 	if err != nil {
 		return Part{}, err
@@ -281,13 +325,9 @@ func (l Loader) loadOne(ctx context.Context, roots []string, in Input, maxBytes 
 		return Part{}, fmt.Errorf("unrecognized media file signature in %s", in.Path)
 	}
 
-	if in.Kind != "" && in.Kind != kind {
-		// Allow explicit audio override on container formats such as .webm or .mp4.
-		if in.Kind == "audio" && (mime == "video/webm" || mime == "video/mp4" || mime == "video/x-matroska") {
-			kind = "audio"
-		} else {
-			return Part{}, fmt.Errorf("media %s declared kind %q but file signature is %s (%s)", in.Path, in.Kind, mime, kind)
-		}
+	kind, err = validateKindAndMIME(in.Path, in.Kind, kind, mime)
+	if err != nil {
+		return Part{}, err
 	}
 
 	if needsWAVTranscode(kind, mime) {
@@ -343,8 +383,11 @@ func parseLocalPathForOS(raw, goos string) (string, error) {
 	if strings.HasPrefix(lower, "data:") {
 		return "", errors.New("inline data URLs are not accepted in media; pass a workspace file path")
 	}
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		return "", errors.New("remote HTTP URLs are not accepted in media; pass a local file path inside media_roots")
+	if strings.HasPrefix(lower, "http://") {
+		return "", errors.New("insecure http:// URLs are not accepted in media; use https:// with allow_remote_media or a local file path")
+	}
+	if strings.HasPrefix(lower, "https://") {
+		return "", errors.New("remote HTTP URLs are not accepted in media; enable allow_remote_media with remote_media_allow_hosts or pass a local file path")
 	}
 	if strings.HasPrefix(lower, "file://") {
 		u, err := url.Parse(trimmed)
