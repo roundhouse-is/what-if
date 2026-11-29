@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +13,26 @@ import (
 	"github.com/abn/what-if-mcp/internal/media"
 	"github.com/abn/what-if-mcp/internal/wire"
 )
+
+type upstreamAPIKeyContextKey struct{}
+
+// WithUpstreamAPIKey returns a child context carrying a caller-supplied upstream API key.
+func WithUpstreamAPIKey(ctx context.Context, apiKey string) context.Context {
+	key := strings.TrimSpace(apiKey)
+	if key == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, upstreamAPIKeyContextKey{}, key)
+}
+
+// UpstreamAPIKeyFromContext returns any caller-supplied upstream API key bound to ctx.
+func UpstreamAPIKeyFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(upstreamAPIKeyContextKey{}).(string)
+	return v
+}
 
 // Service orchestrates validation, media loading, tier resolution, wire calls, and enrichment.
 type Service struct {
@@ -114,7 +135,7 @@ func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideRe
 	}
 
 	hasAV := hasAudioOrVideo(parts)
-	target, err := s.Cfg.ResolveTarget(req.Model, hasAV)
+	target, err := s.resolveTarget(ctx, req.Model, hasAV)
 	if err != nil {
 		return DecideResult{}, err
 	}
@@ -168,7 +189,7 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	}
 
 	hasAV := hasAudioOrVideo(parts)
-	target, err := s.Cfg.ResolveTarget(req.Model, hasAV)
+	target, err := s.resolveTarget(ctx, req.Model, hasAV)
 	if err != nil {
 		return BatchDecideResult{}, err
 	}
@@ -241,7 +262,7 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	for i, entry := range req.Items.Entries {
 		if itemErrs[i] != nil {
 			failed++
-			outErrors.Set(entry.Key, itemErrs[i].Error())
+			outErrors.Set(entry.Key, s.Cfg.SanitizeErrorWith(itemErrs[i], UpstreamAPIKeyFromContext(ctx)))
 			continue
 		}
 		if itemRes[i] != nil {
@@ -256,7 +277,7 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	}
 
 	if failed == n {
-		return BatchDecideResult{}, fmt.Errorf("all %d items failed; first error: %v", n, itemErrs[0])
+		return BatchDecideResult{}, fmt.Errorf("all %d items failed; first error: %s", n, s.Cfg.SanitizeErrorWith(itemErrs[0], UpstreamAPIKeyFromContext(ctx)))
 	}
 
 	latency := float64(time.Since(started).Microseconds()) / 1000.0
@@ -286,11 +307,23 @@ func (s *Service) Rerank(ctx context.Context, query string, docs []string, topN 
 	if topN != nil && *topN <= 0 {
 		return wire.RerankReply{}, errors.New("top_n must be >= 1")
 	}
-	target, err := s.Cfg.ResolveTarget(model, false)
+	target, err := s.resolveTarget(ctx, model, false)
 	if err != nil {
 		return wire.RerankReply{}, err
 	}
 	return s.Wire.Rerank(ctx, target, query, docs, topN, returnDocs)
+}
+
+func (s *Service) resolveTarget(ctx context.Context, requestedModel string, hasAudioOrVideo bool) (config.ResolvedTarget, error) {
+	target, err := s.Cfg.ResolveTarget(requestedModel, hasAudioOrVideo)
+	if err != nil {
+		return config.ResolvedTarget{}, err
+	}
+	// Only override APIKey when target points to default BaseURL to prevent cross-origin credential leakage.
+	if callerKey := UpstreamAPIKeyFromContext(ctx); callerKey != "" && target.BaseURL == s.Cfg.BaseURL {
+		target.APIKey = callerKey
+	}
+	return target, nil
 }
 
 // TierView shows resolved tier configuration without secrets.
@@ -343,9 +376,13 @@ func (s *Service) ListDeciders(ctx context.Context, includeUpstream bool) (ListD
 		return out, nil
 	}
 
-	models, err := s.Wire.ListModels(ctx, s.Cfg.BaseURL, s.Cfg.APIKey)
+	apiKey := s.Cfg.APIKey
+	if callerKey := UpstreamAPIKeyFromContext(ctx); callerKey != "" {
+		apiKey = callerKey
+	}
+	models, err := s.Wire.ListModels(ctx, s.Cfg.BaseURL, apiKey)
 	if err != nil {
-		out.Note = fmt.Sprintf("upstream model discovery unavailable: %v", err)
+		out.Note = fmt.Sprintf("upstream model discovery unavailable: %s", s.Cfg.SanitizeErrorWith(err, apiKey))
 		return out, nil
 	}
 	out.UpstreamOK = true

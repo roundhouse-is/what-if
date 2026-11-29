@@ -2,10 +2,12 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func clearWhatIfEnv(t *testing.T) {
@@ -132,5 +134,160 @@ func TestResolveTargetFallbackAndMissing(t *testing.T) {
 	got, err := cfg.ResolveTarget("omni", true)
 	if err != nil || got.Model != "clef-flash" {
 		t.Fatalf("expected omni fallback to fast, got (%+v, %v)", got, err)
+	}
+}
+
+func TestAuthConfigLoadValidationAndRedaction(t *testing.T) {
+	clearWhatIfEnv(t)
+
+	dir := t.TempDir()
+	srvTokFile := filepath.Join(dir, "server.tok")
+	introSecretFile := filepath.Join(dir, "intro.secret")
+	if err := os.WriteFile(srvTokFile, []byte("server-token-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(introSecretFile, []byte("intro-client-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tomlPath := filepath.Join(dir, "config.toml")
+	tomlData := `
+base_url = "http://127.0.0.1:7700"
+server_token_file = "` + filepath.ToSlash(srvTokFile) + `"
+
+[auth]
+resource = "https://mcp.example.com/_/mcp"
+issuer = "https://idp.example.com/oidc"
+jwks_uri = "https://idp.example.com/oidc/jwks"
+introspection_url = "https://idp.example.com/oidc/introspect"
+introspection_client_id = "what-if-rs"
+introspection_client_secret_file = "` + filepath.ToSlash(introSecretFile) + `"
+introspection_auth_method = "CLIENT_SECRET_POST"
+audience = ["api://what-if"]
+required_scopes = ["decide:read", "decide:write"]
+clock_skew = "45s"
+jwks_cache_ttl = "10m"
+introspection_cache_ttl = "0s"
+allow_missing_expiration = true
+passthrough = true
+`
+	if err := os.WriteFile(tomlPath, []byte(tomlData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.ServerToken != "server-token-secret" {
+		t.Fatalf("unexpected ServerToken: %q", cfg.ServerToken)
+	}
+	if cfg.Auth.IntrospectionClientSecret != "intro-client-secret" {
+		t.Fatalf("unexpected IntrospectionClientSecret: %q", cfg.Auth.IntrospectionClientSecret)
+	}
+	if cfg.Auth.IntrospectionAuthMethod != "client_secret_post" {
+		t.Fatalf("expected normalized introspection_auth_method, got %q", cfg.Auth.IntrospectionAuthMethod)
+	}
+	if cfg.Auth.ClockSkew.Duration != 45*time.Second || cfg.Auth.JWKSCacheTTL.Duration != 10*time.Minute || cfg.Auth.IntrospectionCacheTTL.Duration != 0 {
+		t.Fatalf("unexpected durations: %+v", cfg.Auth)
+	}
+	if !cfg.Auth.OAuthEnabled() || !cfg.HTTPAuthEnabled() {
+		t.Fatal("expected OAuthEnabled and HTTPAuthEnabled to be true")
+	}
+	if got := cfg.Auth.EffectivePassthroughHeader(true); got != "X-Upstream-API-Key" {
+		t.Fatalf("EffectivePassthroughHeader(true) = %q, want X-Upstream-API-Key", got)
+	}
+	if got := cfg.Auth.EffectivePassthroughHeader(false); got != "Authorization" {
+		t.Fatalf("EffectivePassthroughHeader(false) = %q, want Authorization", got)
+	}
+
+	t.Setenv("WHAT_IF_AUTH_PASSTHROUGH_HEADER", "X-Custom-Key")
+	t.Setenv("WHAT_IF_AUTH_REQUIRED_SCOPES", "scope.a, scope.b")
+	cfgEnv, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load with env overrides failed: %v", err)
+	}
+	if cfgEnv.Auth.EffectivePassthroughHeader(true) != "X-Custom-Key" {
+		t.Fatalf("expected X-Custom-Key override, got %q", cfgEnv.Auth.EffectivePassthroughHeader(true))
+	}
+	if len(cfgEnv.Auth.RequiredScopes) != 2 || cfgEnv.Auth.RequiredScopes[0] != "scope.a" || cfgEnv.Auth.RequiredScopes[1] != "scope.b" {
+		t.Fatalf("unexpected RequiredScopes from env: %+v", cfgEnv.Auth.RequiredScopes)
+	}
+
+	raw, err := json.Marshal(cfg.Redacted())
+	if err != nil {
+		t.Fatal(err)
+	}
+	red := string(raw)
+	if strings.Contains(red, "server-token-secret") || strings.Contains(red, "intro-client-secret") {
+		t.Fatalf("Redacted() leaked secret: %s", red)
+	}
+	if !strings.Contains(red, `"introspection_secret_set":true`) {
+		t.Fatalf("expected introspection_secret_set=true in Redacted(): %s", red)
+	}
+
+	sanitized := cfg.SanitizeErrorWith(errors.New("failed with intro-client-secret and caller-secret"), "caller-secret")
+	if strings.Contains(sanitized, "intro-client-secret") || strings.Contains(sanitized, "caller-secret") {
+		t.Fatalf("SanitizeErrorWith failed to redact: %s", sanitized)
+	}
+}
+
+func TestAuthConfigValidationErrors(t *testing.T) {
+	badCases := []struct {
+		name string
+		mod  func(*Config)
+	}{
+		{
+			name: "auth_servers_without_verifier",
+			mod: func(c *Config) {
+				c.Auth.AuthorizationServers = []string{"https://auth.example.com"}
+			},
+		},
+		{
+			name: "invalid_issuer_scheme",
+			mod: func(c *Config) {
+				c.Auth.Issuer = "ftp://auth.example.com"
+			},
+		},
+		{
+			name: "invalid_introspection_method",
+			mod: func(c *Config) {
+				c.Auth.IntrospectionAuthMethod = "private_key_jwt"
+			},
+		},
+		{
+			name: "negative_clock_skew",
+			mod: func(c *Config) {
+				c.Auth.ClockSkew = Duration{Duration: -time.Second}
+			},
+		},
+		{
+			name: "negative_jwks_ttl",
+			mod: func(c *Config) {
+				c.Auth.JWKSCacheTTL = Duration{Duration: -time.Second}
+			},
+		},
+		{
+			name: "negative_introspection_ttl",
+			mod: func(c *Config) {
+				c.Auth.IntrospectionCacheTTL = Duration{Duration: -time.Second}
+			},
+		},
+		{
+			name: "whitespace_passthrough_header",
+			mod: func(c *Config) {
+				c.Auth.PassthroughHeader = "X Bad\r\nHeader"
+			},
+		},
+	}
+
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default()
+			tc.mod(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("expected Validate() error for %s", tc.name)
+			}
+		})
 	}
 }

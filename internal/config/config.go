@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,14 +15,18 @@ import (
 )
 
 const (
-	DefaultBaseURL       = "http://127.0.0.1:7700"
-	DefaultWire          = "auto"
-	DefaultMaxMediaBytes = int64(25 << 20) // 25 MiB
-	DefaultMaxMediaCount = 8
-	DefaultMaxItems      = 200
-	DefaultMaxParallel   = 8
-	DefaultTimeout       = 60 * time.Second
-	DefaultFFmpegTimeout = 15 * time.Second
+	DefaultBaseURL                 = "http://127.0.0.1:7700"
+	DefaultWire                    = "auto"
+	DefaultMaxMediaBytes           = int64(25 << 20) // 25 MiB
+	DefaultMaxMediaCount           = 8
+	DefaultMaxItems                = 200
+	DefaultMaxParallel             = 8
+	DefaultTimeout                 = 60 * time.Second
+	DefaultFFmpegTimeout           = 15 * time.Second
+	DefaultAuthClockSkew           = 30 * time.Second
+	DefaultJWKSCacheTTL            = 15 * time.Minute
+	DefaultIntrospectionCacheTTL   = 30 * time.Second
+	DefaultIntrospectionAuthMethod = "client_secret_basic"
 )
 
 // TierOrder defines canonical display and enum ordering for semantic tiers.
@@ -58,6 +63,51 @@ type TierConfig struct {
 	MinConfidence *float64 `toml:"min_confidence"`
 }
 
+// AuthConfig configures optional OAuth 2.1 resource server auth and caller upstream key pass-through.
+type AuthConfig struct {
+	Resource                      string   `toml:"resource"`
+	Issuer                        string   `toml:"issuer"`
+	AuthorizationServers          []string `toml:"authorization_servers"`
+	JWKSURI                       string   `toml:"jwks_uri"`
+	IntrospectionURL              string   `toml:"introspection_url"`
+	IntrospectionClientID         string   `toml:"introspection_client_id"`
+	IntrospectionClientSecret     string   `toml:"introspection_client_secret"`
+	IntrospectionClientSecretEnv  string   `toml:"introspection_client_secret_env"`
+	IntrospectionClientSecretFile string   `toml:"introspection_client_secret_file"`
+	IntrospectionAuthMethod       string   `toml:"introspection_auth_method"`
+	Audience                      []string `toml:"audience"`
+	RequiredScopes                []string `toml:"required_scopes"`
+	ScopesSupported               []string `toml:"scopes_supported"`
+	ClockSkew                     Duration `toml:"clock_skew"`
+	JWKSCacheTTL                  Duration `toml:"jwks_cache_ttl"`
+	IntrospectionCacheTTL         Duration `toml:"introspection_cache_ttl"`
+	AllowMissingExpiration        bool     `toml:"allow_missing_expiration"`
+	Passthrough                   bool     `toml:"passthrough"`
+	PassthroughHeader             string   `toml:"passthrough_header"`
+}
+
+// OAuthEnabled reports whether OAuth 2.1 resource server verification is configured.
+func (a AuthConfig) OAuthEnabled() bool {
+	return strings.TrimSpace(a.Issuer) != "" ||
+		strings.TrimSpace(a.JWKSURI) != "" ||
+		strings.TrimSpace(a.IntrospectionURL) != "" ||
+		len(a.AuthorizationServers) > 0
+}
+
+// EffectivePassthroughHeader returns the header read for caller upstream keys, or "" when disabled.
+func (a AuthConfig) EffectivePassthroughHeader(hasInboundAuth bool) string {
+	if !a.Passthrough {
+		return ""
+	}
+	if h := strings.TrimSpace(a.PassthroughHeader); h != "" {
+		return h
+	}
+	if hasInboundAuth {
+		return "X-Upstream-API-Key"
+	}
+	return "Authorization"
+}
+
 // Config holds runtime configuration after precedence resolution.
 type Config struct {
 	ConfigPath      string                `toml:"-"`
@@ -81,8 +131,14 @@ type Config struct {
 	ServerToken     string                `toml:"server_token"`
 	ServerTokenEnv  string                `toml:"server_token_env"`
 	ServerTokenFile string                `toml:"server_token_file"`
+	Auth            AuthConfig            `toml:"auth"`
 	ModelOverride   string                `toml:"-"`
 	Tiers           map[string]TierConfig `toml:"tiers"`
+}
+
+// HTTPAuthEnabled reports whether inbound HTTP requests require static, OAuth, or pass-through auth.
+func (c Config) HTTPAuthEnabled() bool {
+	return strings.TrimSpace(c.ServerToken) != "" || c.Auth.OAuthEnabled() || c.Auth.Passthrough
 }
 
 // ResolvedTarget is the concrete endpoint and model selected for a decision call.
@@ -109,7 +165,13 @@ func Default() Config {
 		Timeout:       Duration{Duration: DefaultTimeout},
 		FFmpegPath:    "ffmpeg",
 		FFmpegTimeout: Duration{Duration: DefaultFFmpegTimeout},
-		Tiers:         make(map[string]TierConfig),
+		Auth: AuthConfig{
+			IntrospectionAuthMethod: DefaultIntrospectionAuthMethod,
+			ClockSkew:               Duration{Duration: DefaultAuthClockSkew},
+			JWKSCacheTTL:            Duration{Duration: DefaultJWKSCacheTTL},
+			IntrospectionCacheTTL:   Duration{Duration: DefaultIntrospectionCacheTTL},
+		},
+		Tiers: make(map[string]TierConfig),
 	}
 }
 
@@ -227,6 +289,15 @@ func applyEnv(cfg *Config) error {
 	if v, ok := os.LookupEnv("WHAT_IF_SERVER_TOKEN"); ok {
 		cfg.ServerToken = strings.TrimSpace(v)
 	}
+	if v, ok := os.LookupEnv("WHAT_IF_SERVER_TOKEN_FILE"); ok && strings.TrimSpace(v) != "" {
+		cfg.ServerTokenFile = strings.TrimSpace(v)
+		if _, hasTok := os.LookupEnv("WHAT_IF_SERVER_TOKEN"); !hasTok {
+			cfg.ServerToken = ""
+		}
+	}
+	if err := applyAuthEnv(&cfg.Auth); err != nil {
+		return err
+	}
 	if v, ok := os.LookupEnv("WHAT_IF_TIMEOUT"); ok && strings.TrimSpace(v) != "" {
 		d, err := time.ParseDuration(strings.TrimSpace(v))
 		if err != nil {
@@ -260,6 +331,76 @@ func applyEnv(cfg *Config) error {
 	return nil
 }
 
+func applyAuthEnv(a *AuthConfig) error {
+	setTrimmed := func(dst *string, envName string) {
+		if v, ok := os.LookupEnv(envName); ok && strings.TrimSpace(v) != "" {
+			*dst = strings.TrimSpace(v)
+		}
+	}
+	setCSV := func(dst *[]string, envName string) {
+		if v, ok := os.LookupEnv(envName); ok {
+			*dst = splitCSV(v)
+		}
+	}
+	setDuration := func(dst *Duration, envName string) error {
+		if v, ok := os.LookupEnv(envName); ok && strings.TrimSpace(v) != "" {
+			d, err := time.ParseDuration(strings.TrimSpace(v))
+			if err != nil {
+				return fmt.Errorf("invalid %s %q: %w", envName, v, err)
+			}
+			*dst = Duration{Duration: d}
+		}
+		return nil
+	}
+	setBool := func(dst *bool, envName string) error {
+		if v, ok := os.LookupEnv(envName); ok && strings.TrimSpace(v) != "" {
+			b, err := strconv.ParseBool(strings.TrimSpace(v))
+			if err != nil {
+				return fmt.Errorf("invalid %s %q: %w", envName, v, err)
+			}
+			*dst = b
+		}
+		return nil
+	}
+
+	setTrimmed(&a.Resource, "WHAT_IF_AUTH_RESOURCE")
+	setTrimmed(&a.Issuer, "WHAT_IF_AUTH_ISSUER")
+	setCSV(&a.AuthorizationServers, "WHAT_IF_AUTH_AUTHORIZATION_SERVERS")
+	setTrimmed(&a.JWKSURI, "WHAT_IF_AUTH_JWKS_URI")
+	setTrimmed(&a.IntrospectionURL, "WHAT_IF_AUTH_INTROSPECTION_URL")
+	setTrimmed(&a.IntrospectionClientID, "WHAT_IF_AUTH_INTROSPECTION_CLIENT_ID")
+	if v, ok := os.LookupEnv("WHAT_IF_AUTH_INTROSPECTION_CLIENT_SECRET"); ok {
+		a.IntrospectionClientSecret = strings.TrimSpace(v)
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_AUTH_INTROSPECTION_CLIENT_SECRET_FILE"); ok && strings.TrimSpace(v) != "" {
+		a.IntrospectionClientSecretFile = strings.TrimSpace(v)
+		if _, hasSecret := os.LookupEnv("WHAT_IF_AUTH_INTROSPECTION_CLIENT_SECRET"); !hasSecret {
+			a.IntrospectionClientSecret = ""
+		}
+	}
+	setTrimmed(&a.IntrospectionAuthMethod, "WHAT_IF_AUTH_INTROSPECTION_AUTH_METHOD")
+	setCSV(&a.Audience, "WHAT_IF_AUTH_AUDIENCE")
+	setCSV(&a.RequiredScopes, "WHAT_IF_AUTH_REQUIRED_SCOPES")
+	setCSV(&a.ScopesSupported, "WHAT_IF_AUTH_SCOPES_SUPPORTED")
+	if err := setDuration(&a.ClockSkew, "WHAT_IF_AUTH_CLOCK_SKEW"); err != nil {
+		return err
+	}
+	if err := setDuration(&a.JWKSCacheTTL, "WHAT_IF_AUTH_JWKS_CACHE_TTL"); err != nil {
+		return err
+	}
+	if err := setDuration(&a.IntrospectionCacheTTL, "WHAT_IF_AUTH_INTROSPECTION_CACHE_TTL"); err != nil {
+		return err
+	}
+	if err := setBool(&a.AllowMissingExpiration, "WHAT_IF_AUTH_ALLOW_MISSING_EXPIRATION"); err != nil {
+		return err
+	}
+	if err := setBool(&a.Passthrough, "WHAT_IF_AUTH_PASSTHROUGH"); err != nil {
+		return err
+	}
+	setTrimmed(&a.PassthroughHeader, "WHAT_IF_AUTH_PASSTHROUGH_HEADER")
+	return nil
+}
+
 func resolveSecrets(cfg *Config) error {
 	var err error
 	cfg.APIKey, err = loadSecret(cfg.APIKey, cfg.APIKeyEnv, cfg.APIKeyFile)
@@ -269,6 +410,14 @@ func resolveSecrets(cfg *Config) error {
 	cfg.ServerToken, err = loadSecret(cfg.ServerToken, cfg.ServerTokenEnv, cfg.ServerTokenFile)
 	if err != nil {
 		return fmt.Errorf("server_token: %w", err)
+	}
+	cfg.Auth.IntrospectionClientSecret, err = loadSecret(
+		cfg.Auth.IntrospectionClientSecret,
+		cfg.Auth.IntrospectionClientSecretEnv,
+		cfg.Auth.IntrospectionClientSecretFile,
+	)
+	if err != nil {
+		return fmt.Errorf("auth.introspection_client_secret: %w", err)
 	}
 	for name, tc := range cfg.Tiers {
 		tc.APIKey, err = loadSecret(tc.APIKey, tc.APIKeyEnv, tc.APIKeyFile)
@@ -354,7 +503,100 @@ func (c *Config) Validate() error {
 		}
 		c.Tiers[name] = tc
 	}
+
+	if err := c.Auth.validate(); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (a *AuthConfig) validate() error {
+	a.Resource = strings.TrimSpace(a.Resource)
+	a.Issuer = strings.TrimSpace(a.Issuer)
+	a.JWKSURI = strings.TrimSpace(a.JWKSURI)
+	a.IntrospectionURL = strings.TrimSpace(a.IntrospectionURL)
+	a.IntrospectionClientID = strings.TrimSpace(a.IntrospectionClientID)
+	a.IntrospectionAuthMethod = strings.ToLower(strings.TrimSpace(a.IntrospectionAuthMethod))
+	a.PassthroughHeader = strings.TrimSpace(a.PassthroughHeader)
+
+	a.AuthorizationServers = cleanNonEmpty(a.AuthorizationServers)
+	a.Audience = cleanNonEmpty(a.Audience)
+	a.RequiredScopes = cleanNonEmpty(a.RequiredScopes)
+	a.ScopesSupported = cleanNonEmpty(a.ScopesSupported)
+
+	for _, pair := range []struct {
+		field, val string
+	}{
+		{"auth.resource", a.Resource},
+		{"auth.issuer", a.Issuer},
+		{"auth.jwks_uri", a.JWKSURI},
+		{"auth.introspection_url", a.IntrospectionURL},
+	} {
+		if pair.val != "" {
+			if err := validateHTTPURL(pair.field, pair.val); err != nil {
+				return err
+			}
+		}
+	}
+	for i, srv := range a.AuthorizationServers {
+		if err := validateHTTPURL(fmt.Sprintf("auth.authorization_servers[%d]", i), srv); err != nil {
+			return err
+		}
+	}
+
+	if len(a.AuthorizationServers) > 0 && a.Issuer == "" && a.JWKSURI == "" && a.IntrospectionURL == "" {
+		return errors.New("auth.authorization_servers requires auth.issuer, auth.jwks_uri, or auth.introspection_url")
+	}
+
+	if a.IntrospectionAuthMethod == "" {
+		a.IntrospectionAuthMethod = DefaultIntrospectionAuthMethod
+	}
+	switch a.IntrospectionAuthMethod {
+	case "client_secret_basic", "client_secret_post":
+	default:
+		return fmt.Errorf("invalid auth.introspection_auth_method %q: expected client_secret_basic or client_secret_post", a.IntrospectionAuthMethod)
+	}
+
+	if a.ClockSkew.Duration < 0 {
+		return fmt.Errorf("auth.clock_skew must be >= 0, got %s", a.ClockSkew.Duration)
+	}
+	if a.JWKSCacheTTL.Duration < 0 {
+		return fmt.Errorf("auth.jwks_cache_ttl must be >= 0, got %s", a.JWKSCacheTTL.Duration)
+	}
+	if a.IntrospectionCacheTTL.Duration < 0 {
+		return fmt.Errorf("auth.introspection_cache_ttl must be >= 0, got %s", a.IntrospectionCacheTTL.Duration)
+	}
+	if strings.ContainsAny(a.PassthroughHeader, " \t\r\n") {
+		return fmt.Errorf("invalid auth.passthrough_header %q: must not contain whitespace", a.PassthroughHeader)
+	}
+	return nil
+}
+
+func validateHTTPURL(field, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid %s %q: %w", field, raw, err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("invalid %s %q: expected http or https URL with host", field, raw)
+	}
+	return nil
+}
+
+func cleanNonEmpty(vals []string) []string {
+	if len(vals) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func isValidWire(w string) bool {
@@ -499,18 +741,51 @@ func (c Config) Redacted() map[string]any {
 		"timeout":          c.Timeout.Duration.String(),
 		"ffmpeg_path":      c.FFmpegPath,
 		"server_token_set": c.ServerToken != "",
-		"tiers":            tiers,
+		"auth": map[string]any{
+			"oauth_enabled":             c.Auth.OAuthEnabled(),
+			"resource":                  c.Auth.Resource,
+			"issuer":                    c.Auth.Issuer,
+			"authorization_servers":     c.Auth.AuthorizationServers,
+			"jwks_uri":                  c.Auth.JWKSURI,
+			"introspection_url":         c.Auth.IntrospectionURL,
+			"introspection_client_id":   c.Auth.IntrospectionClientID,
+			"introspection_secret_set":  c.Auth.IntrospectionClientSecret != "",
+			"introspection_auth_method": c.Auth.IntrospectionAuthMethod,
+			"audience":                  c.Auth.Audience,
+			"required_scopes":           c.Auth.RequiredScopes,
+			"scopes_supported":          c.Auth.ScopesSupported,
+			"clock_skew":                c.Auth.ClockSkew.Duration.String(),
+			"jwks_cache_ttl":            c.Auth.JWKSCacheTTL.Duration.String(),
+			"introspection_cache_ttl":   c.Auth.IntrospectionCacheTTL.Duration.String(),
+			"allow_missing_expiration":  c.Auth.AllowMissingExpiration,
+			"passthrough":               c.Auth.Passthrough,
+			"passthrough_header":        c.Auth.EffectivePassthroughHeader(strings.TrimSpace(c.ServerToken) != "" || c.Auth.OAuthEnabled()),
+		},
+		"tiers": tiers,
 	}
 }
 
 // SanitizeError formats err while replacing configured credentials with [REDACTED].
 func (c Config) SanitizeError(err error) string {
+	return c.SanitizeErrorWith(err)
+}
+
+// SanitizeErrorWith formats err while replacing configured and per-request secrets with [REDACTED].
+func (c Config) SanitizeErrorWith(err error, extraSecrets ...string) string {
 	if err == nil {
 		return ""
 	}
 	msg := err.Error()
 	for _, secret := range c.collectSecrets() {
 		msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
+	}
+	for _, secret := range extraSecrets {
+		if secret != "" {
+			msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
+		}
+		if trimmed := strings.TrimSpace(secret); trimmed != "" && trimmed != secret {
+			msg = strings.ReplaceAll(msg, trimmed, "[REDACTED]")
+		}
 	}
 	return msg
 }
@@ -529,6 +804,7 @@ func (c Config) collectSecrets() []string {
 	}
 	add(c.APIKey)
 	add(c.ServerToken)
+	add(c.Auth.IntrospectionClientSecret)
 	for _, tc := range c.Tiers {
 		add(tc.APIKey)
 	}

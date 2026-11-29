@@ -166,3 +166,46 @@ func TestCLIAskCompareRerankModelsDoctor(t *testing.T) {
 		t.Fatalf("expected ModelOverride=custom-model to resolve, got target=%+v err=%v", target, err)
 	}
 }
+
+func TestDoctorAuthAndPassthroughReporting(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"clef-flash","caps":{"decision":true}}]}`))
+	}))
+	defer upstream.Close()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfgBody := "base_url = \"" + upstream.URL + "\"\n" +
+		"server_token = \"tok\"\n" +
+		"[auth]\n" +
+		"issuer = \"https://idp.example.com\"\n" +
+		"passthrough = true\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := NewRootCmd()
+	var out, errBuf bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errBuf)
+	cmd.SetArgs([]string{"--config", cfgPath, "doctor", "--json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("doctor failed: %v\n%s", err, out.String())
+	}
+
+	var rep DoctorReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("decode doctor report: %v", err)
+	}
+	checks := make(map[string]DoctorCheck, len(rep.Checks))
+	for _, c := range rep.Checks {
+		checks[c.Name] = c
+	}
+	if apiChk := checks["api_key"]; apiChk.Status != "ok" || !strings.Contains(apiChk.Detail, "X-Upstream-API-Key") {
+		t.Fatalf("unexpected api_key check with passthrough+inbound auth: %+v", apiChk)
+	}
+	if authChk := checks["auth"]; authChk.Status != "warn" || !strings.Contains(authChk.Detail, "modes=static+oauth+passthrough") {
+		t.Fatalf("unexpected auth check: %+v", authChk)
+	}
+}

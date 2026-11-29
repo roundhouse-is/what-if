@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -102,6 +103,13 @@ func runDoctor(ctx context.Context, flags *PersistentFlags) DoctorReport {
 			Status: "ok",
 			Detail: "configured (redacted)",
 		})
+	} else if cfg.Auth.Passthrough {
+		headerName := cfg.Auth.EffectivePassthroughHeader(strings.TrimSpace(cfg.ServerToken) != "" || cfg.Auth.OAuthEnabled())
+		report.Checks = append(report.Checks, DoctorCheck{
+			Name:   "api_key",
+			Status: "ok",
+			Detail: fmt.Sprintf("passthrough enabled (caller supplies upstream key via %s)", headerName),
+		})
 	} else {
 		report.Checks = append(report.Checks, DoctorCheck{
 			Name:   "api_key",
@@ -109,6 +117,8 @@ func runDoctor(ctx context.Context, flags *PersistentFlags) DoctorReport {
 			Detail: "not set (sending unauthenticated upstream requests)",
 		})
 	}
+
+	report.Checks = append(report.Checks, buildAuthDoctorCheck(cfg))
 
 	rootsOK := true
 	for _, root := range cfg.MediaRoots {
@@ -181,4 +191,37 @@ func resolveBinary(bin string) (string, error) {
 		return bin, nil
 	}
 	return exec.LookPath(bin)
+}
+
+func buildAuthDoctorCheck(cfg config.Config) DoctorCheck {
+	var modes []string
+	if strings.TrimSpace(cfg.ServerToken) != "" {
+		modes = append(modes, "static")
+	}
+	if cfg.Auth.OAuthEnabled() {
+		modes = append(modes, "oauth")
+	}
+	if cfg.Auth.Passthrough {
+		modes = append(modes, "passthrough")
+	}
+	if len(modes) == 0 {
+		return DoctorCheck{
+			Name:   "auth",
+			Status: "ok",
+			Detail: "none (unauthenticated HTTP MCP if served)",
+		}
+	}
+	detail := "modes=" + strings.Join(modes, "+")
+	if cfg.Auth.OAuthEnabled() && strings.TrimSpace(cfg.Auth.Resource) == "" && len(cfg.Auth.Audience) == 0 {
+		return DoctorCheck{
+			Name:   "auth",
+			Status: "warn",
+			Detail: detail + " (oauth enabled without explicit auth.resource or auth.audience)",
+		}
+	}
+	return DoctorCheck{
+		Name:   "auth",
+		Status: "ok",
+		Detail: detail,
+	}
 }

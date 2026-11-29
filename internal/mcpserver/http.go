@@ -2,23 +2,29 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
+	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/abn/what-if-mcp/internal/auth"
+	"github.com/abn/what-if-mcp/internal/config"
 	"github.com/abn/what-if-mcp/internal/decide"
 	"github.com/abn/what-if-mcp/internal/version"
 )
 
-// NewHTTPHandler constructs the HTTP router exposing /healthz and /_/mcp.
+// NewHTTPHandler constructs the HTTP router exposing /healthz, optional RFC 9728 metadata, and /_/mcp.
 func NewHTTPHandler(svc *decide.Service) http.Handler {
 	mux := http.NewServeMux()
 
@@ -33,18 +39,31 @@ func NewHTTPHandler(svc *decide.Service) http.Handler {
 		})
 	})
 
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
+	mcpHandler := http.Handler(mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
 		return New(svc)
-	}, &mcp.StreamableHTTPOptions{})
+	}, &mcp.StreamableHTTPOptions{}))
 
-	mux.Handle("/_/mcp", bearerMiddleware(svc.Cfg.ServerToken, mcpHandler))
+	if svc.Cfg.Auth.OAuthEnabled() {
+		prmHandler := protectedResourceMetadataHandler(svc.Cfg.Auth)
+		mux.Handle("/.well-known/oauth-protected-resource", prmHandler)
+		mux.Handle("/.well-known/oauth-protected-resource/_/mcp", prmHandler)
+
+		verifier := auth.NewVerifier(svc.Cfg.Auth, svc.Cfg.ServerToken, nil)
+		mcpHandler = oauthMiddleware(svc.Cfg, verifier, mcpHandler)
+	} else if strings.TrimSpace(svc.Cfg.ServerToken) != "" {
+		mcpHandler = bearerMiddleware(svc.Cfg.ServerToken, mcpHandler)
+	} else if svc.Cfg.Auth.Passthrough {
+		mcpHandler = passthroughRequireMiddleware(svc.Cfg.Auth, mcpHandler)
+	}
+
+	mux.Handle("/_/mcp", mcpHandler)
 	return mux
 }
 
 // ServeHTTP listens on listenAddr and serves Streamable HTTP MCP until ctx closes.
 func ServeHTTP(ctx context.Context, svc *decide.Service, listenAddr string) error {
-	if svc.Cfg.ServerToken == "" && !isLoopbackListen(listenAddr) {
-		fmt.Fprintf(os.Stderr, "what-if: warning: serving %s without server_token or WHAT_IF_SERVER_TOKEN\n", listenAddr)
+	if !svc.Cfg.HTTPAuthEnabled() && !isLoopbackListen(listenAddr) {
+		fmt.Fprintf(os.Stderr, "what-if: warning: serving %s without HTTP authentication (server_token, auth, or passthrough)\n", listenAddr)
 	}
 
 	srv := &http.Server{
@@ -72,6 +91,91 @@ func ServeHTTP(ctx context.Context, svc *decide.Service, listenAddr string) erro
 		_ = srv.Shutdown(shutdownCtx)
 		return <-errCh
 	}
+}
+
+func protectedResourceMetadataHandler(cfg config.AuthConfig) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resourceURL := strings.TrimSpace(cfg.Resource)
+		if resourceURL == "" {
+			resourceURL = deriveRequestResourceURL(r, "/_/mcp")
+		}
+		meta := auth.ProtectedResourceMetadata(cfg, resourceURL)
+		sdkauth.ProtectedResourceMetadataHandler(meta).ServeHTTP(w, r)
+	})
+}
+
+func oauthMiddleware(cfg config.Config, verifier *auth.Verifier, next http.Handler) http.Handler {
+	if resourceURL := strings.TrimSpace(cfg.Auth.Resource); resourceURL != "" {
+		opts := &sdkauth.RequireBearerTokenOptions{
+			ResourceMetadataURL:    auth.ResourceMetadataURL(resourceURL),
+			Scopes:                 slices.Clone(cfg.Auth.RequiredScopes),
+			AllowMissingExpiration: cfg.Auth.AllowMissingExpiration,
+			ClockSkew:              cfg.Auth.ClockSkew.Duration,
+		}
+		return sdkauth.RequireBearerToken(verifier.VerifyToken, opts)(next)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resourceURL := deriveRequestResourceURL(r, "/_/mcp")
+		opts := &sdkauth.RequireBearerTokenOptions{
+			ResourceMetadataURL:    auth.ResourceMetadataURL(resourceURL),
+			Scopes:                 slices.Clone(cfg.Auth.RequiredScopes),
+			AllowMissingExpiration: cfg.Auth.AllowMissingExpiration,
+			ClockSkew:              cfg.Auth.ClockSkew.Duration,
+		}
+		sdkauth.RequireBearerToken(verifier.VerifyToken, opts)(next).ServeHTTP(w, r)
+	})
+}
+
+func passthroughRequireMiddleware(cfg config.AuthConfig, next http.Handler) http.Handler {
+	headerName := cfg.EffectivePassthroughHeader(false)
+	verifier := func(_ context.Context, token string, _ *http.Request) (*sdkauth.TokenInfo, error) {
+		key := strings.TrimSpace(token)
+		if key == "" {
+			return nil, sdkauth.ErrInvalidToken
+		}
+		sum := sha256.Sum256([]byte(key))
+		return &sdkauth.TokenInfo{
+			UserID: "key:" + hex.EncodeToString(sum[:16]),
+		}, nil
+	}
+	opts := &sdkauth.RequireBearerTokenOptions{
+		AllowMissingExpiration: true,
+	}
+	if strings.EqualFold(headerName, "Authorization") {
+		return sdkauth.RequireBearerToken(verifier, opts)(next)
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := extractPassthroughKey(r.Header, cfg, false)
+		if key == "" {
+			writeUnauthorized(w)
+			return
+		}
+		origAuth, hadAuth := r.Header["Authorization"]
+		r2 := r.Clone(r.Context())
+		r2.Header.Set("Authorization", "Bearer "+key)
+		restore := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+			if hadAuth {
+				req.Header["Authorization"] = origAuth
+			} else {
+				req.Header.Del("Authorization")
+			}
+			next.ServeHTTP(rw, req)
+		})
+		sdkauth.RequireBearerToken(verifier, opts)(restore).ServeHTTP(w, r2)
+	})
+}
+
+func deriveRequestResourceURL(r *http.Request, path string) string {
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+		scheme = "https"
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	return scheme + "://" + host + path
 }
 
 func bearerMiddleware(token string, next http.Handler) http.Handler {

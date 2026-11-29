@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -89,106 +90,108 @@ func RunStdio(ctx context.Context, svc *decide.Service) error {
 
 func handleDecide(svc *decide.Service) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		ctx = callContext(ctx, svc.Cfg, req.Extra)
 		raw, err := parseObjectArgs(req)
 		if err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 		if err := rejectUnknownKeys(raw, "state", "media", "items", "questions", "model", "min_confidence", "cache_key"); err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 
 		var dr decide.DecideRequest
 		if v, ok := raw["state"]; ok {
 			dr.HasState = true
 			if err := json.Unmarshal(v, &dr.State); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid state: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid state: %w", err)), nil
 			}
 		}
 		if v, ok := raw["media"]; ok {
 			if err := json.Unmarshal(v, &dr.Media); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid media: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid media: %w", err)), nil
 			}
 		}
 		if v, ok := raw["items"]; ok {
 			if err := json.Unmarshal(v, &dr.Items); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid items: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid items: %w", err)), nil
 			}
 		}
 		if v, ok := raw["questions"]; ok {
 			if err := json.Unmarshal(v, &dr.Questions); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid questions: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid questions: %w", err)), nil
 			}
 		}
 		if v, ok := raw["model"]; ok {
 			if err := json.Unmarshal(v, &dr.Model); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid model: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid model: %w", err)), nil
 			}
 		}
 		if v, ok := raw["min_confidence"]; ok {
 			if err := json.Unmarshal(v, &dr.MinConfidence); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid min_confidence: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid min_confidence: %w", err)), nil
 			}
 		}
 		if v, ok := raw["cache_key"]; ok {
 			if err := json.Unmarshal(v, &dr.CacheKey); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid cache_key: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid cache_key: %w", err)), nil
 			}
 		}
 
 		single, batch, err := svc.Decide(ctx, dr)
 		if err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 		if batch != nil {
-			return jsonToolResult(svc.Cfg, batch)
+			return jsonToolResult(ctx, svc.Cfg, batch)
 		}
-		return jsonToolResult(svc.Cfg, single)
+		return jsonToolResult(ctx, svc.Cfg, single)
 	}
 }
 
 func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		ctx = callContext(ctx, svc.Cfg, req.Extra)
 		raw, err := parseObjectArgs(req)
 		if err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 		if err := rejectUnknownKeys(raw, "base_state", "scenarios", "questions", "model", "min_confidence"); err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 
 		var wr decide.WhatIfRequest
 		if v, ok := raw["base_state"]; ok {
 			wr.HasBaseState = true
 			if err := json.Unmarshal(v, &wr.BaseState); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid base_state: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid base_state: %w", err)), nil
 			}
 		}
 		if v, ok := raw["scenarios"]; ok {
 			if err := json.Unmarshal(v, &wr.Scenarios); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid scenarios: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid scenarios: %w", err)), nil
 			}
 		}
 		if v, ok := raw["questions"]; ok {
 			if err := json.Unmarshal(v, &wr.Questions); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid questions: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid questions: %w", err)), nil
 			}
 		}
 		if v, ok := raw["model"]; ok {
 			if err := json.Unmarshal(v, &wr.Model); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid model: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid model: %w", err)), nil
 			}
 		}
 		if v, ok := raw["min_confidence"]; ok {
 			if err := json.Unmarshal(v, &wr.MinConfidence); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid min_confidence: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid min_confidence: %w", err)), nil
 			}
 		}
 
 		res, err := svc.WhatIf(ctx, wr)
 		if err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
-		return jsonToolResult(svc.Cfg, res)
+		return jsonToolResult(ctx, svc.Cfg, res)
 	}
 }
 
@@ -202,27 +205,28 @@ type rerankArgs struct {
 
 func handleRerank(svc *decide.Service) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		ctx = callContext(ctx, svc.Cfg, req.Extra)
 		raw, err := parseObjectArgs(req)
 		if err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 		if err := rejectUnknownKeys(raw, "query", "documents", "top_n", "return_documents", "model"); err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 		var in rerankArgs
 		if req.Params != nil && len(req.Params.Arguments) > 0 {
 			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid rerank arguments: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid rerank arguments: %w", err)), nil
 			}
 		}
 		if len(in.Documents) > maxRerankDocuments {
-			return toolError(svc.Cfg, fmt.Errorf("documents count %d exceeds maximum %d", len(in.Documents), maxRerankDocuments)), nil
+			return toolError(ctx, svc.Cfg, fmt.Errorf("documents count %d exceeds maximum %d", len(in.Documents), maxRerankDocuments)), nil
 		}
 		res, err := svc.Rerank(ctx, in.Query, in.Documents, in.TopN, in.ReturnDocuments, in.Model)
 		if err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
-		return jsonToolResult(svc.Cfg, res)
+		return jsonToolResult(ctx, svc.Cfg, res)
 	}
 }
 
@@ -232,17 +236,18 @@ type listDecidersArgs struct {
 
 func handleListDeciders(svc *decide.Service) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		ctx = callContext(ctx, svc.Cfg, req.Extra)
 		raw, err := parseObjectArgsOptional(req)
 		if err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 		if err := rejectUnknownKeys(raw, "include_upstream"); err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 		var in listDecidersArgs
 		if req.Params != nil && len(req.Params.Arguments) > 0 {
 			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
-				return toolError(svc.Cfg, fmt.Errorf("invalid arguments: %w", err)), nil
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid arguments: %w", err)), nil
 			}
 		}
 		includeUpstream := true
@@ -251,9 +256,9 @@ func handleListDeciders(svc *decide.Service) mcp.ToolHandler {
 		}
 		res, err := svc.ListDeciders(ctx, includeUpstream)
 		if err != nil {
-			return toolError(svc.Cfg, err), nil
+			return toolError(ctx, svc.Cfg, err), nil
 		}
-		return jsonToolResult(svc.Cfg, res)
+		return jsonToolResult(ctx, svc.Cfg, res)
 	}
 }
 
@@ -291,14 +296,44 @@ func rejectUnknownKeys(raw map[string]json.RawMessage, allowed ...string) error 
 	return nil
 }
 
-func jsonToolResult(cfg config.Config, v any) (*mcp.CallToolResult, error) {
+func callContext(ctx context.Context, cfg config.Config, extra *mcp.RequestExtra) context.Context {
+	if !cfg.Auth.Passthrough || extra == nil || extra.Header == nil {
+		return ctx
+	}
+	hasInbound := strings.TrimSpace(cfg.ServerToken) != "" || cfg.Auth.OAuthEnabled()
+	if key := extractPassthroughKey(extra.Header, cfg.Auth, hasInbound); key != "" {
+		return decide.WithUpstreamAPIKey(ctx, key)
+	}
+	return ctx
+}
+
+func extractPassthroughKey(headers http.Header, cfg config.AuthConfig, hasInboundAuth bool) string {
+	headerName := cfg.EffectivePassthroughHeader(hasInboundAuth)
+	if headerName == "" || headers == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(headers.Get(headerName))
+	if raw == "" {
+		return ""
+	}
+	const prefix = "Bearer "
+	if len(raw) >= len(prefix) && strings.EqualFold(raw[:len(prefix)], prefix) {
+		return strings.TrimSpace(raw[len(prefix):])
+	}
+	if strings.EqualFold(headerName, "Authorization") {
+		return ""
+	}
+	return raw
+}
+
+func jsonToolResult(ctx context.Context, cfg config.Config, v any) (*mcp.CallToolResult, error) {
 	encoded, err := json.Marshal(v)
 	if err != nil {
-		return toolError(cfg, fmt.Errorf("encode result: %w", err)), nil
+		return toolError(ctx, cfg, fmt.Errorf("encode result: %w", err)), nil
 	}
 	var structured map[string]any
 	if err := json.Unmarshal(encoded, &structured); err != nil {
-		return toolError(cfg, fmt.Errorf("structure result: %w", err)), nil
+		return toolError(ctx, cfg, fmt.Errorf("structure result: %w", err)), nil
 	}
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{
@@ -308,11 +343,11 @@ func jsonToolResult(cfg config.Config, v any) (*mcp.CallToolResult, error) {
 	}, nil
 }
 
-func toolError(cfg config.Config, err error) *mcp.CallToolResult {
+func toolError(ctx context.Context, cfg config.Config, err error) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{
-			&mcp.TextContent{Text: cfg.SanitizeError(err)},
+			&mcp.TextContent{Text: cfg.SanitizeErrorWith(err, decide.UpstreamAPIKeyFromContext(ctx))},
 		},
 	}
 }

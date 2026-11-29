@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -211,5 +212,112 @@ func TestWhatIfFlipAndDeltaAndOmniAutoTier(t *testing.T) {
 	zeroTop := 0
 	if _, err := svc.Rerank(context.Background(), "q", []string{"doc"}, &zeroTop, false, ""); err == nil {
 		t.Fatal("expected error for top_n <= 0")
+	}
+}
+
+func TestPassthroughAPIKeyIsolationAndRedaction(t *testing.T) {
+	const defaultKey = "default-key-111"
+	const crossOriginKey = "tier-key-222"
+	const callerKey = "caller-secret-key-999"
+
+	var mu sync.Mutex
+	var defaultAuth, crossAuth string
+	defaultSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defaultAuth = r.Header.Get("Authorization")
+		mu.Unlock()
+		if r.URL.Path == "/v1/models" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"bad key ` + callerKey + `"}}`))
+			return
+		}
+		if r.URL.Path == "/v1/systemone" {
+			var body struct {
+				State any `json:"state"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			raw, _ := json.Marshal(body.State)
+			if strings.Contains(string(raw), "failme") {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"leaked ` + callerKey + `"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"model":"clef-flash","answers":{"ok":{"type":"noul","noul":0.9}}}`))
+		}
+	}))
+	defer defaultSrv.Close()
+
+	crossSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		crossAuth = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"other-m","answers":{"ok":{"type":"noul","noul":0.8}}}`))
+	}))
+	defer crossSrv.Close()
+
+	cfg := config.Default()
+	cfg.BaseURL = defaultSrv.URL
+	cfg.APIKey = defaultKey
+	cfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+	cfg.Tiers["accurate"] = config.TierConfig{Model: "other-m", BaseURL: crossSrv.URL, APIKey: crossOriginKey}
+	svc := NewService(cfg)
+
+	ctx := WithUpstreamAPIKey(context.Background(), callerKey)
+	qs := wire.NewOrderedMap[wire.Question]()
+	qs.Set("ok", wire.Question{Type: "noul", Instructions: "OK?"})
+
+	// Same-origin target inherits caller key.
+	if _, _, err := svc.Decide(ctx, DecideRequest{State: "good", HasState: true, Questions: qs, Model: "fast"}); err != nil {
+		t.Fatalf("Decide fast failed: %v", err)
+	}
+	mu.Lock()
+	gotDefault := defaultAuth
+	mu.Unlock()
+	if gotDefault != "Bearer "+callerKey {
+		t.Fatalf("expected caller key on default upstream, got %q", gotDefault)
+	}
+
+	// Cross-origin tier must NOT receive caller key.
+	if _, _, err := svc.Decide(ctx, DecideRequest{State: "good", HasState: true, Questions: qs, Model: "accurate"}); err != nil {
+		t.Fatalf("Decide accurate failed: %v", err)
+	}
+	mu.Lock()
+	gotCross := crossAuth
+	mu.Unlock()
+	if gotCross != "Bearer "+crossOriginKey {
+		t.Fatalf("expected crossOriginKey on tier host, got %q", gotCross)
+	}
+
+	// ListDeciders forwards caller key and redacts caller key on discovery error.
+	ld, err := svc.ListDeciders(ctx, true)
+	if err != nil {
+		t.Fatalf("ListDeciders failed: %v", err)
+	}
+	mu.Lock()
+	gotDefault = defaultAuth
+	mu.Unlock()
+	if gotDefault != "Bearer "+callerKey {
+		t.Fatalf("expected caller key on ListModels, got %q", gotDefault)
+	}
+	if strings.Contains(ld.Note, callerKey) {
+		t.Fatalf("ListDeciders note leaked caller key: %s", ld.Note)
+	}
+
+	// Partial batch failure scrubs caller key.
+	items := wire.NewOrderedMap[any]()
+	items.Set("good", "ok")
+	items.Set("bad", "failme")
+	_, batch, err := svc.Decide(ctx, DecideRequest{Items: items, Questions: qs})
+	if err != nil || batch == nil {
+		t.Fatalf("partial Decide batch unexpected err=%v batch=%+v", err, batch)
+	}
+	badErr, _ := batch.Errors.Get("bad")
+	if strings.Contains(badErr, callerKey) {
+		t.Fatalf("batch item error leaked caller key: %s", badErr)
+	}
+	if !strings.Contains(badErr, "[REDACTED]") {
+		t.Fatalf("expected [REDACTED] in batch item error, got %s", badErr)
 	}
 }
