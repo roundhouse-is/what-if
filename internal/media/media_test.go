@@ -137,7 +137,10 @@ func TestLoaderSizeAndTranscode(t *testing.T) {
 		t.Fatal("expected oversized media error")
 	}
 
-	// UTF-16 LE BOM must not falsely sniff as MP3.
+	// Raw MPEG-1 Layer III frame header sniffs as audio/mpeg, while UTF-16 LE BOM is rejected.
+	if kind, mime, ok := Sniff([]byte{0xFF, 0xFB, 0x90, 0x00}); !ok || kind != "audio" || mime != "audio/mpeg" {
+		t.Fatalf("expected raw MP3 frame to sniff as audio/mpeg, got kind=%q mime=%q ok=%v", kind, mime, ok)
+	}
 	if _, _, ok := Sniff([]byte{0xFF, 0xFE, 0x41, 0x00}); ok {
 		t.Fatal("UTF-16 LE BOM should not sniff as supported audio")
 	}

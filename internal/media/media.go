@@ -433,8 +433,8 @@ func Sniff(head []byte) (kind, mime string, ok bool) {
 		return "audio", "audio/mpeg", true
 	}
 	if len(head) >= 3 && head[0] == 0xFF && (head[1]&0xE0) == 0xE0 &&
-		(head[1]&0x18) != 0x08 && (head[1]&0x06) != 0x00 &&
-		(head[2]&0xF0) != 0xF0 && (head[2]&0x0C) != 0x0C {
+		(head[1]&0x18) != 0x08 && (head[1]&0x06) == 0x02 &&
+		(head[2]&0xF0) != 0x00 && (head[2]&0xF0) != 0xF0 && (head[2]&0x0C) != 0x0C {
 		return "audio", "audio/mpeg", true
 	}
 	if len(head) >= 12 && bytes.Equal(head[4:8], []byte("ftyp")) {
