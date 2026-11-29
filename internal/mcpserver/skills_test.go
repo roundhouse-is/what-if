@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -220,6 +221,92 @@ func TestServerInstructionsMediaModes(t *testing.T) {
 			}
 			if !strings.Contains(got, tc.want) {
 				t.Fatalf("missing expected media line %q in instructions:\n%s", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestServerInstructionsModalitiesAndLocalOptOut(t *testing.T) {
+	// 1. Remote upload-only + image,audio without ffmpeg or omni tier.
+	cfgRemote := config.Default()
+	cfgRemote.MediaRoots = []string{}
+	cfgRemote.EnableMediaUpload = true
+	cfgRemote.MediaModalities = []string{"image", "audio"}
+	cfgRemote.Tiers = map[string]config.TierConfig{
+		"fast": {Model: "clef-flash"},
+	}
+	gotNoFF := serverInstructions(cfgRemote, false)
+	for _, forbidden := range []string{"workspace file paths", "https://", "omni"} {
+		if strings.Contains(gotNoFF, forbidden) {
+			t.Fatalf("did not expect %q in upload-only no-omni instructions:\n%s", forbidden, gotNoFF)
+		}
+	}
+	for _, want := range []string{
+		"over state and media",
+		"media://<id> handles from POST /_/media in media (enabled modalities: image, audio)",
+		"Audio requires 16 kHz mono 16-bit PCM .wav (ffmpeg unavailable).",
+		"Omit model for the default fast tier.",
+	} {
+		if !strings.Contains(gotNoFF, want) {
+			t.Fatalf("missing %q in instructions:\n%s", want, gotNoFF)
+		}
+	}
+
+	// 2. With ffmpeg and omni tier configured, WAV note disappears and omni routing is advertised.
+	cfgRemote.Tiers["omni"] = config.TierConfig{Model: "clef-omni"}
+	gotWithFF := serverInstructions(cfgRemote, true)
+	if strings.Contains(gotWithFF, "ffmpeg unavailable") {
+		t.Fatalf("did not expect WAV-only note when ffmpeg is available:\n%s", gotWithFF)
+	}
+	if !strings.Contains(gotWithFF, "automatic routing (fast for text/image, omni for audio)") {
+		t.Fatalf("expected accurate omni routing note, got:\n%s", gotWithFF)
+	}
+
+	// 3. Text-only via empty media_modalities and via no transports.
+	for _, tc := range []struct {
+		name string
+		cfg  config.Config
+	}{
+		{
+			name: "empty_modalities",
+			cfg: config.Config{
+				MediaRoots:      []string{"."},
+				MediaModalities: []string{},
+				Tiers: map[string]config.TierConfig{
+					"fast": {Model: "clef-flash"},
+					"omni": {Model: "clef-omni"},
+				},
+			},
+		},
+		{
+			name: "no_transports",
+			cfg: config.Config{
+				MediaRoots: []string{},
+				Tiers: map[string]config.TierConfig{
+					"fast": {Model: "clef-flash"},
+				},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.cfg.MediaEnabled() {
+				t.Fatalf("expected MediaEnabled() == false for %s (mods=%v transports=%v)",
+					tc.name, tc.cfg.EffectiveMediaModalities(), tc.cfg.EffectiveMediaTransports())
+			}
+			got := serverInstructions(tc.cfg, false)
+			for _, forbidden := range []string{"over state and media", "(+ optional media)", "ffmpeg", "automatic routing", "omni for"} {
+				if strings.Contains(got, forbidden) {
+					t.Fatalf("did not expect %q in text-only instructions:\n%s", forbidden, got)
+				}
+			}
+			if !strings.Contains(got, "Omit model for the default fast tier.") {
+				t.Fatalf("expected fast tier default routing in text-only instructions:\n%s", got)
+			}
+			if !strings.Contains(got, "Media inputs are disabled on this server; evaluate structured text in state only.") {
+				t.Fatalf("missing text-only rule:\n%s", got)
+			}
+			if slices.Equal(tc.cfg.EffectiveMediaTransports(), []string{"local"}) && tc.name == "no_transports" {
+				t.Fatalf("unexpected local transport in %s", tc.name)
 			}
 		})
 	}

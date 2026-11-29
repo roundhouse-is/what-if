@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -119,25 +120,47 @@ func runDoctor(ctx context.Context, flags *PersistentFlags) DoctorReport {
 
 	report.Checks = append(report.Checks, buildAuthDoctorCheck(cfg))
 
-	rootsOK := true
-	for _, root := range cfg.MediaRoots {
-		info, statErr := os.Stat(root)
-		if statErr != nil || !info.IsDir() {
-			rootsOK = false
-			report.OK = false
-			report.Checks = append(report.Checks, DoctorCheck{
-				Name:   "media_roots",
-				Status: "fail",
-				Detail: fmt.Sprintf("unusable root %q", root),
-			})
-			break
-		}
-	}
-	if rootsOK {
+	if !cfg.LocalMediaEnabled() {
 		report.Checks = append(report.Checks, DoctorCheck{
 			Name:   "media_roots",
 			Status: "ok",
-			Detail: fmt.Sprintf("%d root(s) verified", len(cfg.MediaRoots)),
+			Detail: "disabled (local filesystem media paths rejected)",
+		})
+	} else {
+		rootsOK := true
+		for _, root := range cfg.MediaRoots {
+			info, statErr := os.Stat(root)
+			if statErr != nil || !info.IsDir() {
+				rootsOK = false
+				report.OK = false
+				report.Checks = append(report.Checks, DoctorCheck{
+					Name:   "media_roots",
+					Status: "fail",
+					Detail: fmt.Sprintf("unusable root %q", root),
+				})
+				break
+			}
+		}
+		if rootsOK {
+			report.Checks = append(report.Checks, DoctorCheck{
+				Name:   "media_roots",
+				Status: "ok",
+				Detail: fmt.Sprintf("%d root(s) verified", len(cfg.MediaRoots)),
+			})
+		}
+	}
+
+	if cfg.MediaEnabled() {
+		report.Checks = append(report.Checks, DoctorCheck{
+			Name:   "media_modalities",
+			Status: "ok",
+			Detail: fmt.Sprintf("modalities=%s transports=%s", strings.Join(cfg.EffectiveMediaModalities(), ","), strings.Join(cfg.EffectiveMediaTransports(), ",")),
+		})
+	} else {
+		report.Checks = append(report.Checks, DoctorCheck{
+			Name:   "media_modalities",
+			Status: "ok",
+			Detail: "disabled (text-only)",
 		})
 	}
 
@@ -146,11 +169,19 @@ func runDoctor(ctx context.Context, flags *PersistentFlags) DoctorReport {
 		ffBin = "ffmpeg"
 	}
 	if resolved, lookErr := resolveBinary(ffBin); lookErr != nil {
-		report.Checks = append(report.Checks, DoctorCheck{
-			Name:   "ffmpeg",
-			Status: "warn",
-			Detail: "not found (WAV audio and images work; MP3/FLAC/OGG transcoding disabled)",
-		})
+		if !cfg.MediaEnabled() || !slices.Contains(cfg.EffectiveMediaModalities(), "audio") {
+			report.Checks = append(report.Checks, DoctorCheck{
+				Name:   "ffmpeg",
+				Status: "ok",
+				Detail: "not required (audio modality disabled)",
+			})
+		} else {
+			report.Checks = append(report.Checks, DoctorCheck{
+				Name:   "ffmpeg",
+				Status: "warn",
+				Detail: "not found (WAV audio and images work; MP3/FLAC/OGG transcoding disabled)",
+			})
+		}
 	} else {
 		report.Checks = append(report.Checks, DoctorCheck{
 			Name:   "ffmpeg",

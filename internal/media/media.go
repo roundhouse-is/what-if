@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -176,12 +177,14 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 
 // Loader validates paths against allowed roots, sniffs magic bytes, and transcodes audio.
 type Loader struct {
-	Roots      []string
-	MaxBytes   int64
-	MaxCount   int
-	Transcoder AudioTranscoder
-	Remote     *RemoteFetcher
-	Uploads    *UploadStore
+	Roots             []string
+	DisableLocal      bool
+	AllowedModalities []string
+	MaxBytes          int64
+	MaxCount          int
+	Transcoder        AudioTranscoder
+	Remote            *RemoteFetcher
+	Uploads           *UploadStore
 }
 
 // LoadAll validates and reads a list of media Inputs.
@@ -193,6 +196,18 @@ func (l Loader) LoadAll(ctx context.Context, inputs []Input) ([]Part, error) {
 	if len(inputs) > maxCount {
 		return nil, fmt.Errorf("too many media parts (%d > max_media_count %d)", len(inputs), maxCount)
 	}
+	if len(inputs) > 0 && l.AllowedModalities != nil {
+		if len(l.AllowedModalities) == 0 {
+			return nil, validateAllowedModality(l.AllowedModalities, "")
+		}
+		for _, in := range inputs {
+			if in.Kind != "" {
+				if err := validateAllowedModality(l.AllowedModalities, in.Kind); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	maxBytes := l.MaxBytes
 	if maxBytes <= 0 {
 		maxBytes = 25 << 20
@@ -201,6 +216,9 @@ func (l Loader) LoadAll(ctx context.Context, inputs []Input) ([]Part, error) {
 	var roots []string
 	for _, in := range inputs {
 		if needsLocalRoot(in.Path) {
+			if l.DisableLocal {
+				return nil, errors.New("local filesystem media paths are disabled (media_roots is empty)")
+			}
 			var err error
 			roots, err = l.resolveRoots()
 			if err != nil {
@@ -255,10 +273,27 @@ func needsLocalRoot(raw string) bool {
 		!strings.HasPrefix(lower, "media://")
 }
 
+func isAudioContainerMIME(mime string) bool {
+	return mime == "video/webm" || mime == "video/mp4" || mime == "video/x-matroska"
+}
+
+func validateAllowedModality(allowed []string, kind string) error {
+	if allowed == nil {
+		return nil
+	}
+	if len(allowed) == 0 {
+		return errors.New("media inputs are disabled (media_modalities is empty)")
+	}
+	if !slices.Contains(allowed, kind) {
+		return fmt.Errorf("media modality %q is not enabled (allowed: %s)", kind, strings.Join(allowed, ", "))
+	}
+	return nil
+}
+
 func validateKindAndMIME(sourceLabel, declaredKind, sniffedKind, mime string) (string, error) {
 	if declaredKind != "" && declaredKind != sniffedKind {
 		// Allow explicit audio override on container formats such as .webm or .mp4.
-		if declaredKind == "audio" && (mime == "video/webm" || mime == "video/mp4" || mime == "video/x-matroska") {
+		if declaredKind == "audio" && isAudioContainerMIME(mime) {
 			return "audio", nil
 		}
 		return "", fmt.Errorf("media %s declared kind %q but file signature is %s (%s)", sourceLabel, declaredKind, mime, sniffedKind)
@@ -327,6 +362,9 @@ func (l Loader) loadOne(ctx context.Context, roots []string, in Input, maxBytes 
 
 	kind, err = validateKindAndMIME(in.Path, in.Kind, kind, mime)
 	if err != nil {
+		return Part{}, err
+	}
+	if err := validateAllowedModality(l.AllowedModalities, kind); err != nil {
 		return Part{}, err
 	}
 

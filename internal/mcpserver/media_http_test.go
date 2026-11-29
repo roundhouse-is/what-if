@@ -26,6 +26,10 @@ func testPNGBytes() []byte {
 	return []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'}
 }
 
+func testWAVBytes() []byte {
+	return []byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00")
+}
+
 func TestMediaUploadDisabledAndNonLoopbackGuard(t *testing.T) {
 	cfg := config.Default()
 	cfg.BaseURL = "http://127.0.0.1:7700"
@@ -352,5 +356,75 @@ func TestHTTPMediaUploadOAuthTenantIsolation(t *testing.T) {
 	_ = delBResp.Body.Close()
 	if delBResp.StatusCode != http.StatusNotFound {
 		t.Fatalf("user-b DELETE expected 404, got %d", delBResp.StatusCode)
+	}
+}
+
+func TestHTTPMediaUploadModalityRestriction(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "clef-flash",
+			"answers": map[string]any{
+				"ok": map[string]any{"type": "noul", "noul": 0.91},
+			},
+		})
+	}))
+	defer upstream.Close()
+
+	cfg := config.Default()
+	cfg.BaseURL = upstream.URL
+	cfg.ServerToken = "tok"
+	cfg.MediaRoots = []string{}
+	cfg.EnableMediaUpload = true
+	cfg.MediaModalities = []string{"image"}
+	cfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+
+	svc := decide.NewService(cfg)
+	t.Cleanup(func() { _ = svc.Close() })
+	ts := httptest.NewServer(NewHTTPHandler(svc))
+	t.Cleanup(ts.Close)
+
+	// Disallowed modality upload returns 415 unsupported_media_type.
+	wavReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/_/media", bytes.NewReader(testWAVBytes()))
+	wavReq.Header.Set("Authorization", "Bearer tok")
+	wavResp, err := http.DefaultClient.Do(wavReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wavBody, _ := io.ReadAll(wavResp.Body)
+	_ = wavResp.Body.Close()
+	if wavResp.StatusCode != http.StatusUnsupportedMediaType || !strings.Contains(string(wavBody), "unsupported_media_type") {
+		t.Fatalf("expected 415 unsupported_media_type for WAV, got %d: %s", wavResp.StatusCode, wavBody)
+	}
+
+	// Allowed modality upload succeeds and evaluates over /_/mcp when local roots are disabled.
+	pngReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/_/media", bytes.NewReader(testPNGBytes()))
+	pngReq.Header.Set("Authorization", "Bearer tok")
+	pngResp, err := http.DefaultClient.Do(pngReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pngBody, _ := io.ReadAll(pngResp.Body)
+	_ = pngResp.Body.Close()
+	if pngResp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for PNG upload, got %d: %s", pngResp.StatusCode, pngBody)
+	}
+	var rec struct {
+		URI string `json:"uri"`
+	}
+	_ = json.Unmarshal(pngBody, &rec)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sess := connectHTTPClient(t, ts.URL+"/_/mcp", map[string]string{"Authorization": "Bearer tok"})
+	res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"media":     []string{rec.URI},
+			"questions": map[string]any{"ok": map[string]any{"type": "noul", "instructions": "Clear image?"}},
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("expected PNG upload decide to succeed without local roots: err=%v text=%s", err, toolText(res))
 	}
 }

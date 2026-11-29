@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -440,5 +441,129 @@ func TestLimitEnvOverrides(t *testing.T) {
 	t.Setenv("WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES", "524288")
 	if _, err := Load(""); err == nil {
 		t.Fatal("expected error when env WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES < WHAT_IF_MAX_MEDIA_BYTES")
+	}
+}
+
+func TestMediaModalitiesAndLocalOptOut(t *testing.T) {
+	clearWhatIfEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	// 1. Default config enables all modalities and local root ".".
+	def := Default()
+	if err := def.Validate(); err != nil {
+		t.Fatalf("Default Validate failed: %v", err)
+	}
+	if !def.LocalMediaEnabled() || !def.MediaEnabled() {
+		t.Fatalf("expected default local and media enabled: local=%v media=%v", def.LocalMediaEnabled(), def.MediaEnabled())
+	}
+	if !slices.Equal(def.EffectiveMediaModalities(), []string{"image", "audio", "video", "file"}) {
+		t.Fatalf("unexpected default modalities: %v", def.EffectiveMediaModalities())
+	}
+	if !slices.Equal(def.EffectiveMediaTransports(), []string{"local"}) {
+		t.Fatalf("unexpected default transports: %v", def.EffectiveMediaTransports())
+	}
+
+	// 2. Explicit empty TOML arrays opt out cleanly (text-only + no local media roots).
+	dir := t.TempDir()
+	tomlPath := filepath.Join(dir, "config.toml")
+	tomlData := `
+base_url = "http://127.0.0.1:7700"
+media_roots = []
+media_modalities = []
+enable_media_upload = true
+`
+	if err := os.WriteFile(tomlPath, []byte(tomlData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load explicit empty arrays failed: %v", err)
+	}
+	if loaded.LocalMediaEnabled() || loaded.MediaEnabled() {
+		t.Fatalf("expected local and media disabled: local=%v media=%v", loaded.LocalMediaEnabled(), loaded.MediaEnabled())
+	}
+	if loaded.MediaRoots == nil || len(loaded.MediaRoots) != 0 {
+		t.Fatalf("expected non-nil empty MediaRoots, got %#v", loaded.MediaRoots)
+	}
+	if len(loaded.EffectiveMediaModalities()) != 0 || !slices.Equal(loaded.EffectiveMediaTransports(), []string{"upload"}) {
+		t.Fatalf("unexpected effective mods/transports: mods=%v transports=%v", loaded.EffectiveMediaModalities(), loaded.EffectiveMediaTransports())
+	}
+	red := loaded.Redacted()
+	if red["local_media_enabled"] != false {
+		t.Fatalf("expected local_media_enabled=false in Redacted: %+v", red)
+	}
+	if mods, ok := red["media_modalities"].([]string); !ok || len(mods) != 0 {
+		t.Fatalf("expected non-nil empty media_modalities in Redacted, got %#v", red["media_modalities"])
+	}
+
+	// 3. TOML "none" sentinel and subset normalization (dedupe + canonical order).
+	subPath := filepath.Join(dir, "subset.toml")
+	subData := `
+base_url = "http://127.0.0.1:7700"
+media_roots = ["none"]
+media_modalities = ["video", "AUDIO", "video"]
+allow_remote_media = true
+remote_media_allow_hosts = ["cdn.example.com"]
+`
+	if err := os.WriteFile(subPath, []byte(subData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subCfg, err := Load(subPath)
+	if err != nil {
+		t.Fatalf("Load subset config failed: %v", err)
+	}
+	if subCfg.LocalMediaEnabled() || !subCfg.MediaEnabled() {
+		t.Fatalf("expected local=false and media=true, got local=%v media=%v", subCfg.LocalMediaEnabled(), subCfg.MediaEnabled())
+	}
+	if !slices.Equal(subCfg.EffectiveMediaModalities(), []string{"audio", "video"}) {
+		t.Fatalf("unexpected canonical modalities: %v", subCfg.EffectiveMediaModalities())
+	}
+	if !slices.Equal(subCfg.EffectiveMediaTransports(), []string{"remote"}) {
+		t.Fatalf("unexpected transports: %v", subCfg.EffectiveMediaTransports())
+	}
+
+	// 4. Env overrides: none, subset, all, and blank no-op.
+	t.Setenv("WHAT_IF_MEDIA_ROOTS", "none")
+	t.Setenv("WHAT_IF_MEDIA_MODALITIES", "file, image")
+	envCfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load env failed: %v", err)
+	}
+	if envCfg.LocalMediaEnabled() || !slices.Equal(envCfg.EffectiveMediaModalities(), []string{"image", "file"}) {
+		t.Fatalf("unexpected env config: local=%v mods=%v", envCfg.LocalMediaEnabled(), envCfg.EffectiveMediaModalities())
+	}
+	t.Setenv("WHAT_IF_MEDIA_MODALITIES", "none")
+	noneCfg, err := Load("")
+	if err != nil || noneCfg.MediaEnabled() {
+		t.Fatalf("expected WHAT_IF_MEDIA_MODALITIES=none to disable media: err=%v enabled=%v", err, noneCfg.MediaEnabled())
+	}
+	t.Setenv("WHAT_IF_MEDIA_MODALITIES", "all")
+	allCfg, err := Load("")
+	if err != nil || !slices.Equal(allCfg.EffectiveMediaModalities(), AllMediaModalities) {
+		t.Fatalf("expected WHAT_IF_MEDIA_MODALITIES=all to restore defaults: err=%v mods=%v", err, allCfg.EffectiveMediaModalities())
+	}
+
+	// 5. Invalid configs and env values must error.
+	clearWhatIfEnv(t)
+	for _, badTOML := range []string{
+		"media_roots = [\".\", \"none\"]\n",
+		"media_roots = [\"  \"]\n",
+		"media_modalities = [\"none\", \"image\"]\n",
+		"media_modalities = [\"pdf\"]\n",
+		"media_modalities = [\" \"]\n",
+	} {
+		p := filepath.Join(dir, "bad.toml")
+		if err := os.WriteFile(p, []byte(badTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(p); err == nil {
+			t.Fatalf("expected validation error for TOML:\n%s", badTOML)
+		}
+	}
+	for _, badEnv := range []string{",", "unknown", "none,audio"} {
+		t.Setenv("WHAT_IF_MEDIA_MODALITIES", badEnv)
+		if _, err := Load(""); err == nil {
+			t.Fatalf("expected error for WHAT_IF_MEDIA_MODALITIES=%q", badEnv)
+		}
 	}
 }

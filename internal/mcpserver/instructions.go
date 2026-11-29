@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"fmt"
+	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/roundhouse-is/what-if/internal/config"
@@ -9,45 +11,71 @@ import (
 
 // ServerInstructions builds concise MCP initialization guidance tailored to cfg.
 func ServerInstructions(cfg config.Config) string {
+	return serverInstructions(cfg, lookPathFFmpeg(cfg))
+}
+
+func serverInstructions(cfg config.Config, ffmpegAvailable bool) string {
 	var b strings.Builder
-	b.WriteString("what-if evaluates structured, calibrated decisions over state and media in a single pass.\n")
+	if cfg.MediaEnabled() {
+		b.WriteString("what-if evaluates structured, calibrated decisions over state and media in a single pass.\n")
+	} else {
+		b.WriteString("what-if evaluates structured, calibrated decisions over state in a single pass.\n")
+	}
 	b.WriteString("Tools:\n")
 	b.WriteString("- decide: Evaluate 1..400 typed questions (noul, choice, score")
 	if cfg.EnableSpans {
 		b.WriteString(", span")
 	}
-	b.WriteString(") over one state (+ optional media) or a batch items map.\n")
+	b.WriteString(") over one state")
+	if cfg.MediaEnabled() {
+		b.WriteString(" (+ optional media)")
+	}
+	b.WriteString(" or a batch items map.\n")
 	b.WriteString("- what_if: Compare 2..16 candidate scenarios against one shared question rubric to see ranking deltas and choice flips.\n")
 	b.WriteString("- rerank: Rank 1..256 documents against a query via /v1/rerank with automatic System One noul fallback.\n")
-	b.WriteString("- list_deciders: Inspect configured model tiers")
+	b.WriteString("- list_deciders: Inspect configured model tiers, media capabilities")
 	if !cfg.LockTiers {
-		b.WriteString(" and live upstream decision models")
+		b.WriteString(", and live upstream decision models")
 	}
 	b.WriteString(".\n\n")
 	b.WriteString("Rules:\n")
 	b.WriteString("- Batch independent checks into one questions map instead of making sequential single-question calls.\n")
-	sources := []string{"workspace file paths"}
-	if cfg.EnableMediaUpload {
-		sources = append(sources, "media://<id> handles from POST /_/media")
+	if !cfg.MediaEnabled() {
+		b.WriteString("- Media inputs are disabled on this server; evaluate structured text in state only.\n")
+	} else {
+		var sources []string
+		if cfg.LocalMediaEnabled() {
+			sources = append(sources, "workspace file paths")
+		}
+		if cfg.EnableMediaUpload {
+			sources = append(sources, "media://<id> handles from POST /_/media")
+		}
+		if cfg.AllowRemoteMedia {
+			sources = append(sources, "allowlisted https:// URLs")
+		}
+		b.WriteString("- Pass ")
+		switch len(sources) {
+		case 1:
+			b.WriteString(sources[0])
+		case 2:
+			b.WriteString(sources[0] + " or " + sources[1])
+		default:
+			b.WriteString(strings.Join(sources[:len(sources)-1], ", ") + ", or " + sources[len(sources)-1])
+		}
+		b.WriteString(" in media")
+		mods := cfg.EffectiveMediaModalities()
+		if len(mods) < len(config.AllMediaModalities) {
+			fmt.Fprintf(&b, " (enabled modalities: %s)", strings.Join(mods, ", "))
+		}
+		b.WriteString("; never paste raw base64 payloads or guess unprovided local paths.")
+		b.WriteString(wavOnlyAudioHint(mods, ffmpegAvailable))
+		b.WriteString("\n")
 	}
-	if cfg.AllowRemoteMedia {
-		sources = append(sources, "allowlisted https:// URLs")
-	}
-	b.WriteString("- Pass ")
-	switch len(sources) {
-	case 1:
-		b.WriteString(sources[0])
-	case 2:
-		b.WriteString(sources[0] + " or " + sources[1])
-	default:
-		b.WriteString(strings.Join(sources[:len(sources)-1], ", ") + ", or " + sources[len(sources)-1])
-	}
-	b.WriteString(" in media; never paste raw base64 payloads or guess unprovided local paths.\n")
 	b.WriteString("- Respect uncertain=true answers (when confidence is below min_confidence): escalate, ask for missing context, or retry with model=\"accurate\".\n")
 
 	tiers := cfg.ConfiguredTierNames()
 	if len(tiers) > 0 {
-		fmt.Fprintf(&b, "- Configured tiers: %s. Omit model for automatic routing (fast for text/image, omni for audio/video).", strings.Join(tiers, ", "))
+		fmt.Fprintf(&b, "- Configured tiers: %s. Omit model for %s.", strings.Join(tiers, ", "), autoRoutingDescription(cfg))
 	} else {
 		b.WriteString("- Omit model for configured defaults.")
 	}
@@ -56,4 +84,49 @@ func ServerInstructions(cfg config.Config) string {
 	}
 	b.WriteString("\n- Full decision playbook skill: read skill://what-if/SKILL.md via skills/list or resources/read.")
 	return b.String()
+}
+
+func lookPathFFmpeg(cfg config.Config) bool {
+	bin := strings.TrimSpace(cfg.FFmpegPath)
+	if bin == "" {
+		bin = "ffmpeg"
+	}
+	_, err := exec.LookPath(bin)
+	return err == nil
+}
+
+func wavOnlyAudioHint(mods []string, ffmpegAvailable bool) string {
+	if ffmpegAvailable || !slices.Contains(mods, "audio") {
+		return ""
+	}
+	return " Audio requires 16 kHz mono 16-bit PCM .wav (ffmpeg unavailable)."
+}
+
+func autoRoutingDescription(cfg config.Config) string {
+	mods := cfg.EffectiveMediaModalities()
+	hasAudio := cfg.MediaEnabled() && slices.Contains(mods, "audio")
+	hasVideo := cfg.MediaEnabled() && slices.Contains(mods, "video")
+	hasImage := cfg.MediaEnabled() && slices.Contains(mods, "image")
+
+	avLabel := ""
+	switch {
+	case hasAudio && hasVideo:
+		avLabel = "audio/video"
+	case hasAudio:
+		avLabel = "audio"
+	case hasVideo:
+		avLabel = "video"
+	}
+
+	if cfg.HasTier("omni") && avLabel != "" {
+		fastScope := "text"
+		if hasImage {
+			fastScope = "text/image"
+		}
+		return fmt.Sprintf("automatic routing (fast for %s, omni for %s)", fastScope, avLabel)
+	}
+	if cfg.HasTier("fast") {
+		return "the default fast tier"
+	}
+	return "configured defaults"
 }

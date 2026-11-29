@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -36,27 +37,39 @@ func UpstreamAPIKeyFromContext(ctx context.Context) string {
 
 // Service orchestrates validation, media loading, tier resolution, wire calls, and enrichment.
 type Service struct {
-	Cfg    config.Config
-	Loader media.Loader
-	Wire   *wire.Client
+	Cfg             config.Config
+	Loader          media.Loader
+	Wire            *wire.Client
+	FFmpegAvailable bool
 }
 
 // NewService constructs a Service wired with default media loader and HTTP client from cfg.
 func NewService(cfg config.Config) *Service {
+	allowedMods := cfg.EffectiveMediaModalities()
+	ffBin := strings.TrimSpace(cfg.FFmpegPath)
+	if ffBin == "" {
+		ffBin = "ffmpeg"
+	}
+	_, ffErr := exec.LookPath(ffBin)
+
 	var remote *media.RemoteFetcher
 	if cfg.AllowRemoteMedia {
 		remote = &media.RemoteFetcher{
-			AllowHosts: cfg.RemoteMediaAllowHosts,
-			Timeout:    cfg.RemoteMediaTimeout.Duration,
+			AllowHosts:        cfg.RemoteMediaAllowHosts,
+			Timeout:           cfg.RemoteMediaTimeout.Duration,
+			AllowedModalities: allowedMods,
 		}
 	}
 	return &Service{
-		Cfg: cfg,
+		Cfg:             cfg,
+		FFmpegAvailable: ffErr == nil,
 		Loader: media.Loader{
-			Roots:    cfg.MediaRoots,
-			MaxBytes: cfg.MaxMediaBytes,
-			MaxCount: cfg.MaxMediaCount,
-			Remote:   remote,
+			Roots:             cfg.MediaRoots,
+			DisableLocal:      !cfg.LocalMediaEnabled(),
+			AllowedModalities: allowedMods,
+			MaxBytes:          cfg.MaxMediaBytes,
+			MaxCount:          cfg.MaxMediaCount,
+			Remote:            remote,
 			Transcoder: media.FFmpegTranscoder{
 				Binary:  cfg.FFmpegPath,
 				Timeout: cfg.FFmpegTimeout.Duration,
@@ -72,10 +85,11 @@ func (s *Service) InitUploadStore() error {
 		return nil
 	}
 	store, err := media.NewUploadStore(media.UploadStoreConfig{
-		Dir:           s.Cfg.MediaUploadDir,
-		TTL:           s.Cfg.MediaUploadTTL.Duration,
-		MaxTotalBytes: s.Cfg.MediaUploadMaxTotalBytes,
-		MaxCount:      s.Cfg.MediaUploadMaxCount,
+		Dir:               s.Cfg.MediaUploadDir,
+		TTL:               s.Cfg.MediaUploadTTL.Duration,
+		MaxTotalBytes:     s.Cfg.MediaUploadMaxTotalBytes,
+		MaxCount:          s.Cfg.MediaUploadMaxCount,
+		AllowedModalities: s.Cfg.EffectiveMediaModalities(),
 	})
 	if err != nil {
 		return err
@@ -156,13 +170,26 @@ func (s *Service) Decide(ctx context.Context, req DecideRequest) (*DecideResult,
 	return &res, nil, nil
 }
 
+func mediaDisabledError(cfg config.Config) error {
+	if len(cfg.EffectiveMediaModalities()) == 0 {
+		return errors.New("media inputs are disabled (media_modalities is empty)")
+	}
+	return errors.New("media inputs are disabled (no media transports enabled)")
+}
+
 func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideResult, error) {
 	if !req.HasState && len(req.Media) == 0 {
-		return DecideResult{}, errors.New("either state, media, or items must be provided")
+		if s.Cfg.MediaEnabled() {
+			return DecideResult{}, errors.New("either state, media, or items must be provided")
+		}
+		return DecideResult{}, errors.New("either state or items must be provided")
 	}
 
 	var parts []media.Part
 	if len(req.Media) > 0 {
+		if !s.Cfg.MediaEnabled() {
+			return DecideResult{}, mediaDisabledError(s.Cfg)
+		}
 		var err error
 		parts, err = s.Loader.LoadAll(ctx, req.Media)
 		if err != nil {
@@ -217,6 +244,9 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	// Preload any shared context media once before fan-out.
 	var parts []media.Part
 	if len(req.Media) > 0 {
+		if !s.Cfg.MediaEnabled() {
+			return BatchDecideResult{}, mediaDisabledError(s.Cfg)
+		}
 		var err error
 		parts, err = s.Loader.LoadAll(ctx, req.Media)
 		if err != nil {
@@ -370,19 +400,34 @@ type TierView struct {
 	MinConfidence float64 `json:"min_confidence"`
 }
 
-// ListDecidersResult lists configured tiers and optional upstream decision models.
-type ListDecidersResult struct {
-	Tiers      []TierView       `json:"tiers"`
-	LockTiers  bool             `json:"lock_tiers"`
-	Models     []wire.ModelInfo `json:"models,omitempty"`
-	UpstreamOK bool             `json:"upstream_ok"`
-	Note       string           `json:"note,omitempty"`
+// MediaCapabilities reports configured media modalities, transports, and audio transcoding support.
+type MediaCapabilities struct {
+	Enabled         bool     `json:"enabled"`
+	Modalities      []string `json:"modalities"`
+	Transports      []string `json:"transports"`
+	FFmpegAvailable bool     `json:"ffmpeg_available"`
 }
 
-// ListDeciders returns configured tiers and queries upstream models when permitted.
+// ListDecidersResult lists configured tiers, media capabilities, and optional upstream decision models.
+type ListDecidersResult struct {
+	Tiers      []TierView        `json:"tiers"`
+	LockTiers  bool              `json:"lock_tiers"`
+	Media      MediaCapabilities `json:"media"`
+	Models     []wire.ModelInfo  `json:"models,omitempty"`
+	UpstreamOK bool              `json:"upstream_ok"`
+	Note       string            `json:"note,omitempty"`
+}
+
+// ListDeciders returns configured tiers, server media capabilities, and upstream models when permitted.
 func (s *Service) ListDeciders(ctx context.Context, includeUpstream bool) (ListDecidersResult, error) {
 	out := ListDecidersResult{
 		LockTiers: s.Cfg.LockTiers,
+		Media: MediaCapabilities{
+			Enabled:         s.Cfg.MediaEnabled(),
+			Modalities:      s.Cfg.EffectiveMediaModalities(),
+			Transports:      s.Cfg.EffectiveMediaTransports(),
+			FFmpegAvailable: s.FFmpegAvailable,
+		},
 	}
 	for _, name := range config.TierOrder {
 		tc, ok := s.Cfg.Tiers[name]

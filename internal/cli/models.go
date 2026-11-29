@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -34,6 +35,16 @@ func newModelsCmd(flags *PersistentFlags) *cobra.Command {
 				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%.2f\n", t.Name, t.Model, t.Wire, t.MinConfidence)
 			}
 			_ = tw.Flush()
+
+			if res.Media.Enabled {
+				_, _ = fmt.Fprintf(out, "\nmedia: modalities=%s transports=%s ffmpeg=%t\n",
+					strings.Join(res.Media.Modalities, ","),
+					strings.Join(res.Media.Transports, ","),
+					res.Media.FFmpegAvailable,
+				)
+			} else {
+				_, _ = fmt.Fprintln(out, "\nmedia: disabled (text-only)")
+			}
 
 			if res.UpstreamOK && len(res.Models) > 0 {
 				_, _ = fmt.Fprintln(out, "\nUPSTREAM DECISION MODELS:")

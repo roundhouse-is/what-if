@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -22,6 +24,8 @@ var (
 	ErrUploadTooLarge = errors.New("uploaded media exceeds max_media_bytes")
 	// ErrUploadUnsupportedType indicates an upload whose magic bytes do not match a supported media type.
 	ErrUploadUnsupportedType = errors.New("uploaded media type is not recognized")
+	// ErrUploadDisallowedModality indicates an upload whose sniffed modality is disabled by configuration.
+	ErrUploadDisallowedModality = errors.New("uploaded media modality is disabled")
 	// ErrUploadQuotaBytes indicates total buffered upload bytes reached media_upload_max_total_bytes.
 	ErrUploadQuotaBytes = errors.New("upload store total byte quota reached")
 	// ErrUploadQuotaCount indicates active uploaded files reached media_upload_max_count.
@@ -48,10 +52,11 @@ func OwnerFromContext(ctx context.Context) string {
 
 // UploadStoreConfig configures bounded ephemeral upload storage inside os.OpenRoot.
 type UploadStoreConfig struct {
-	Dir           string
-	TTL           time.Duration
-	MaxTotalBytes int64
-	MaxCount      int
+	Dir               string
+	TTL               time.Duration
+	MaxTotalBytes     int64
+	MaxCount          int
+	AllowedModalities []string
 }
 
 // UploadRecord describes a validated uploaded media artifact.
@@ -74,13 +79,14 @@ type uploadEntry struct {
 
 // UploadStore stores ephemeral authenticated uploads inside a kernel-contained os.Root directory.
 type UploadStore struct {
-	dir           string
-	ownedDir      bool
-	root          *os.Root
-	ttl           time.Duration
-	maxTotalBytes int64
-	maxCount      int
-	now           func() time.Time
+	dir               string
+	ownedDir          bool
+	root              *os.Root
+	ttl               time.Duration
+	maxTotalBytes     int64
+	maxCount          int
+	allowedModalities []string
+	now               func() time.Time
 
 	mu            sync.Mutex
 	entries       map[string]*uploadEntry
@@ -129,17 +135,24 @@ func NewUploadStore(cfg UploadStoreConfig) (*UploadStore, error) {
 		maxCount = 128
 	}
 
+	var allowed []string
+	if cfg.AllowedModalities != nil {
+		allowed = make([]string, len(cfg.AllowedModalities))
+		copy(allowed, cfg.AllowedModalities)
+	}
+
 	s := &UploadStore{
-		dir:           dir,
-		ownedDir:      ownedDir,
-		root:          root,
-		ttl:           ttl,
-		maxTotalBytes: maxTotal,
-		maxCount:      maxCount,
-		now:           time.Now,
-		entries:       make(map[string]*uploadEntry),
-		stopCh:        make(chan struct{}),
-		doneCh:        make(chan struct{}),
+		dir:               dir,
+		ownedDir:          ownedDir,
+		root:              root,
+		ttl:               ttl,
+		maxTotalBytes:     maxTotal,
+		maxCount:          maxCount,
+		allowedModalities: allowed,
+		now:               time.Now,
+		entries:           make(map[string]*uploadEntry),
+		stopCh:            make(chan struct{}),
+		doneCh:            make(chan struct{}),
 	}
 
 	interval := max(min(ttl/2, time.Minute), time.Second)
@@ -180,6 +193,14 @@ func (s *UploadStore) Put(ctx context.Context, owner string, r io.Reader, maxByt
 	kind, mime, ok := Sniff(data)
 	if !ok {
 		return UploadRecord{}, ErrUploadUnsupportedType
+	}
+	if s.allowedModalities != nil {
+		if len(s.allowedModalities) == 0 {
+			return UploadRecord{}, fmt.Errorf("%w: media_modalities is empty", ErrUploadDisallowedModality)
+		}
+		if !uploadModalityAllowed(s.allowedModalities, kind, mime) {
+			return UploadRecord{}, fmt.Errorf("%w: %q (%s) is not in media_modalities (%s)", ErrUploadDisallowedModality, kind, mime, strings.Join(s.allowedModalities, ", "))
+		}
 	}
 
 	var idBytes [16]byte
@@ -239,6 +260,11 @@ func (s *UploadStore) Put(ctx context.Context, owner string, r io.Reader, maxByt
 	return rec, nil
 }
 
+func uploadModalityAllowed(allowed []string, kind, mime string) bool {
+	return slices.Contains(allowed, kind) ||
+		(kind == "video" && isAudioContainerMIME(mime) && slices.Contains(allowed, "audio"))
+}
+
 func (s *UploadStore) writeInsideRoot(_ context.Context, id string, data []byte) error {
 	f, err := s.root.OpenFile(id, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -275,6 +301,11 @@ func (s *UploadStore) Load(ctx context.Context, id, owner, declaredKind string, 
 	}
 	kind, err := validateKindAndMIME(entry.rec.URI, declaredKind, entry.rec.Kind, entry.rec.MIME)
 	if err != nil {
+		s.mu.Unlock()
+		s.removeFiles(toDelete)
+		return Part{}, err
+	}
+	if err := validateAllowedModality(s.allowedModalities, kind); err != nil {
 		s.mu.Unlock()
 		s.removeFiles(toDelete)
 		return Part{}, err

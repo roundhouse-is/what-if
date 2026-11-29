@@ -118,7 +118,7 @@ func writeMediaError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "uploaded media exceeds max_media_bytes")
 	case errors.Is(err, media.ErrUploadEmpty):
 		writeJSONError(w, http.StatusBadRequest, "invalid_request", err.Error())
-	case errors.Is(err, media.ErrUploadUnsupportedType):
+	case errors.Is(err, media.ErrUploadUnsupportedType), errors.Is(err, media.ErrUploadDisallowedModality):
 		writeJSONError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", err.Error())
 	case errors.Is(err, media.ErrUploadQuotaCount):
 		writeJSONError(w, http.StatusTooManyRequests, "quota_exceeded", err.Error())

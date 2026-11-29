@@ -157,3 +157,70 @@ func TestUploadStoreConcurrentRaceSafety(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestUploadStoreModalityFiltering(t *testing.T) {
+	ctx := WithOwner(context.Background(), "alice")
+
+	// 1. image-only store accepts PNG and rejects WAV on Put.
+	imgStore, err := NewUploadStore(UploadStoreConfig{
+		TTL:               time.Minute,
+		MaxTotalBytes:     4096,
+		MaxCount:          8,
+		AllowedModalities: []string{"image"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = imgStore.Close() })
+
+	if _, err := imgStore.Put(ctx, "alice", bytes.NewReader(minimalPNG()), 1024); err != nil {
+		t.Fatalf("expected PNG Put to succeed under image-only policy: %v", err)
+	}
+	if _, err := imgStore.Put(ctx, "alice", bytes.NewReader(minimalWAV()), 1024); !errors.Is(err, ErrUploadDisallowedModality) {
+		t.Fatalf("expected ErrUploadDisallowedModality for WAV upload, got %v", err)
+	}
+
+	// 2. audio-only store allows audio-container MP4 on Put (requiring explicit kind:"audio" on Load), and rejects PNG.
+	audioStore, err := NewUploadStore(UploadStoreConfig{
+		TTL:               time.Minute,
+		MaxTotalBytes:     4096,
+		MaxCount:          8,
+		AllowedModalities: []string{"audio"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = audioStore.Close() })
+
+	if _, err := audioStore.Put(ctx, "alice", bytes.NewReader(minimalPNG()), 1024); !errors.Is(err, ErrUploadDisallowedModality) {
+		t.Fatalf("expected ErrUploadDisallowedModality for PNG in audio-only store, got %v", err)
+	}
+	mp4Container := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0}
+	rec, err := audioStore.Put(ctx, "alice", bytes.NewReader(mp4Container), 1024)
+	if err != nil {
+		t.Fatalf("expected MP4 audio container Put to succeed under audio-only policy: %v", err)
+	}
+	if _, err := audioStore.Load(ctx, rec.ID, "alice", "", 1024, &fakeTranscoder{wav: minimalWAV()}); err == nil {
+		t.Fatal("expected Load without kind:audio override to reject sniffed video modality")
+	}
+	part, err := audioStore.Load(ctx, rec.ID, "alice", "audio", 1024, &fakeTranscoder{wav: minimalWAV()})
+	if err != nil || part.Kind != "audio" || !part.Transcoded {
+		t.Fatalf("expected audio-overridden Load to succeed: part=%+v err=%v", part, err)
+	}
+
+	// 3. Empty AllowedModalities rejects all uploads.
+	noneStore, err := NewUploadStore(UploadStoreConfig{
+		TTL:               time.Minute,
+		MaxTotalBytes:     4096,
+		MaxCount:          8,
+		AllowedModalities: []string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = noneStore.Close() })
+
+	if _, err := noneStore.Put(ctx, "alice", bytes.NewReader(minimalPNG()), 1024); !errors.Is(err, ErrUploadDisallowedModality) {
+		t.Fatalf("expected ErrUploadDisallowedModality for empty AllowedModalities, got %v", err)
+	}
+}

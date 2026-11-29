@@ -18,9 +18,9 @@ Evaluate one `state` (with optional `media` file paths) or a batch map of `items
 |---|---|---|---|
 | `state` | `string \| object \| array \| null` | Conditional | Required unless `items` or `media` is non-empty |
 | `questions` | `map<id, Question>` | Yes | Keys are local labels; 1 to 400 questions |
-| `media` | `array<string \| {path, kind?}>` | No | Workspace-scoped paths or `file://` URIs; also `media://<id>` when `enable_media_upload = true` and allowlisted `https://` URLs when `allow_remote_media = true` (`image`, `audio`, `video`, `file`) |
+| `media` | `array<string \| {path, kind?}>` | No | Omitted from `decide`/`what_if` schemas on text-only servers (`media_modalities = []` or all transports disabled). Advertises only active transports (local `media_roots` unless `[]`/`none`, `media://<id>` when `enable_media_upload = true`, allowlisted `https://` when `allow_remote_media = true`), restricts `kind` enum to configured `media_modalities`, and notes 16 kHz mono `.wav` when `ffmpeg` is absent |
 | `items` | `map<id, any>` | No | Batch records (up to `max_items`); sent as `{"item": record, "context": state?}` |
-| `model` | `string` | No | Omit for auto (`fast` or `omni`); accepts tier names or raw model ID (unless locked) |
+| `model` | `string` | No | Omit for auto (`fast`, or `omni` when `tiers.omni` and audio/video are active); accepts tier names or raw model ID (unless locked) |
 | `min_confidence` | `number` | No | Override abstention floor in `[0, 1]` |
 | `cache_key` | `string` | No | Mapped to standard `prompt_cache_key` on `/v1/decisions` |
 
@@ -58,7 +58,7 @@ Rank candidate documents against a query. Calls `POST /v1/rerank` directly and f
 
 ## `list_deciders`
 
-List configured semantic tiers (`fast`, `accurate`, `omni`) and, unless `lock_tiers = true`, live decision models from `GET /v1/models` (filtering by `caps.decision` or `capabilities` when Roundhouse metadata is present, with fallback to `/typesafe/v1/models` and `/v1/systemone/models`).
+List configured semantic tiers (`fast`, `accurate`, `omni`), the server's `media` capability summary (`enabled`, `modalities`, `transports`, `ffmpeg_available`), and, unless `lock_tiers = true`, live decision models from `GET /v1/models` (filtering by `caps.decision` or `capabilities` when Roundhouse metadata is present, with fallback to `/typesafe/v1/models` and `/v1/systemone/models`).
 
 ## Bundled skill (Skills over MCP)
 

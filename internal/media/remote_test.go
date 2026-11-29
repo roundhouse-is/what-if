@@ -189,4 +189,15 @@ func TestRemoteFetcherSecurityAndFetch(t *testing.T) {
 	if !ft.called || !wavPart.Transcoded || wavPart.MIME != "audio/wav" {
 		t.Fatalf("expected transcoded audio/wav, got %+v", wavPart)
 	}
+
+	// 8. Disallowed remote modality fails before transcoding.
+	ftDisallowed := &fakeTranscoder{wav: minimalWAV()}
+	restrictedFetcher := baseFetcher(net.ParseIP("93.184.216.34"))
+	restrictedFetcher.AllowedModalities = []string{"image"}
+	if _, err := restrictedFetcher.Fetch(ctx, "https://assets.example.com/note.mp3", "", 1024, ftDisallowed); err == nil || !strings.Contains(err.Error(), "not enabled") {
+		t.Fatalf("expected disallowed remote audio error, got %v", err)
+	}
+	if ftDisallowed.called {
+		t.Fatal("transcoder must not run when fetched remote modality is disabled")
+	}
 }

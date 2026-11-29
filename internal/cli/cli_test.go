@@ -8,9 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/roundhouse-is/what-if/internal/decide"
 )
 
 func TestCLIVersion(t *testing.T) {
@@ -208,5 +211,73 @@ func TestDoctorAuthAndPassthroughReporting(t *testing.T) {
 	}
 	if authChk := checks["auth"]; authChk.Status != "warn" || !strings.Contains(authChk.Detail, "modes=static+oauth+passthrough") {
 		t.Fatalf("unexpected auth check: %+v", authChk)
+	}
+}
+
+func TestDoctorAndModelsTextOnlyOptOut(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"clef-flash","caps":{"decision":true}}]}`))
+	}))
+	defer upstream.Close()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfgBody := "base_url = \"" + upstream.URL + "\"\n" +
+		"media_roots = []\n" +
+		"media_modalities = []\n" +
+		"ffmpeg_path = \"nonexistent-ffmpeg-binary-xyz\"\n" +
+		"[tiers.fast]\nmodel = \"clef-flash\"\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) (string, error) {
+		cmd := NewRootCmd()
+		var out, errBuf bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs(append([]string{"--config", cfgPath}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	docOut, err := run("doctor", "--json")
+	if err != nil {
+		t.Fatalf("doctor failed: %v\n%s", err, docOut)
+	}
+	var rep DoctorReport
+	if err := json.Unmarshal([]byte(docOut), &rep); err != nil {
+		t.Fatalf("decode doctor output: %v", err)
+	}
+	checks := make(map[string]DoctorCheck, len(rep.Checks))
+	for _, c := range rep.Checks {
+		checks[c.Name] = c
+	}
+	if chk := checks["media_roots"]; chk.Status != "ok" || !strings.Contains(chk.Detail, "disabled") {
+		t.Fatalf("unexpected media_roots check: %+v", chk)
+	}
+	if chk := checks["media_modalities"]; chk.Status != "ok" || !strings.Contains(chk.Detail, "disabled (text-only)") {
+		t.Fatalf("unexpected media_modalities check: %+v", chk)
+	}
+	if chk := checks["ffmpeg"]; chk.Status != "ok" || !strings.Contains(chk.Detail, "not required") {
+		t.Fatalf("expected ffmpeg ok/not-required when audio disabled, got %+v", chk)
+	}
+
+	modJSON, err := run("models", "--json", "--no-upstream")
+	if err != nil {
+		t.Fatalf("models --json failed: %v", err)
+	}
+	var ld decide.ListDecidersResult
+	if err := json.Unmarshal([]byte(modJSON), &ld); err != nil {
+		t.Fatalf("decode models output: %v", err)
+	}
+	if ld.Media.Enabled || ld.Media.Modalities == nil || len(ld.Media.Modalities) != 0 || !slices.Equal(ld.Media.Transports, []string{}) {
+		t.Fatalf("unexpected text-only ListDecidersResult.Media: %+v", ld.Media)
+	}
+
+	modText, err := run("models", "--no-upstream")
+	if err != nil || !strings.Contains(modText, "media: disabled (text-only)") {
+		t.Fatalf("expected text-only media summary line, got err=%v out=%q", err, modText)
 	}
 }

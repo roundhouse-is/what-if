@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -669,4 +670,184 @@ func TestMCPStringifiedContainers(t *testing.T) {
 	cancel()
 	_ = session.Close()
 	<-serverDone
+}
+
+func TestMCPModalitySchemasAndEnforcement(t *testing.T) {
+	dir := t.TempDir()
+	pngPath := writeSamplePNG(t, dir, "sample.png")
+
+	connect := func(t *testing.T, svc *decide.Service) *mcp.ClientSession {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		t.Cleanup(cancel)
+		ct, st := mcp.NewInMemoryTransports()
+		srv := New(svc)
+		go func() { _ = srv.Run(ctx, st) }()
+		client := mcp.NewClient(&mcp.Implementation{Name: "modality-schema-test", Version: "1.0.0"}, nil)
+		sess, err := client.Connect(ctx, ct, nil)
+		if err != nil {
+			t.Fatalf("connect: %v", err)
+		}
+		t.Cleanup(func() { _ = sess.Close() })
+		return sess
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// 1. Text-only server (media_modalities = []) omits media from decide and what_if schemas and rejects media inputs.
+	textCfg := config.Default()
+	textCfg.MediaModalities = []string{}
+	textCfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+	textCfg.Tiers["omni"] = config.TierConfig{Model: "clef-omni"}
+	textSess := connect(t, decide.NewService(textCfg))
+
+	toolsRes, err := textSess.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools(text-only): %v", err)
+	}
+	for _, tl := range toolsRes.Tools {
+		raw, _ := json.Marshal(tl.InputSchema)
+		s := string(raw)
+		switch tl.Name {
+		case "decide", "what_if":
+			if strings.Contains(s, `"media"`) {
+				t.Fatalf("expected %s schema to omit media when text-only, got %s", tl.Name, s)
+			}
+			if tl.Name == "decide" && strings.Contains(tl.Description, "media") {
+				t.Fatalf("expected decide description to omit media when text-only, got %q", tl.Description)
+			}
+		}
+	}
+
+	ldTextRes, err := textSess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_deciders",
+		Arguments: map[string]any{"include_upstream": false},
+	})
+	if err != nil || ldTextRes.IsError {
+		t.Fatalf("list_deciders(text-only): err=%v res=%+v", err, ldTextRes)
+	}
+	var ldText decide.ListDecidersResult
+	mustDecodeToolJSON(t, ldTextRes, &ldText)
+	if ldText.Media.Enabled || len(ldText.Media.Modalities) != 0 || !slices.Equal(ldText.Media.Transports, []string{"local"}) {
+		t.Fatalf("unexpected text-only media capabilities: %+v", ldText.Media)
+	}
+
+	rejectMediaRes, err := textSess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"media":     []string{pngPath},
+			"questions": map[string]any{"ok": map[string]any{"type": "noul", "instructions": "Clear?"}},
+		},
+	})
+	if err != nil || !rejectMediaRes.IsError || !strings.Contains(toolText(rejectMediaRes), "disabled") {
+		t.Fatalf("expected text-only decide with media to fail cleanly, got err=%v res=%s", err, toolText(rejectMediaRes))
+	}
+	rejectEmptyRes, err := textSess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"questions": map[string]any{"ok": map[string]any{"type": "noul", "instructions": "Clear?"}},
+		},
+	})
+	if err != nil || !rejectEmptyRes.IsError || toolText(rejectEmptyRes) != "either state or items must be provided" {
+		t.Fatalf("expected text-only missing-state error without media, got err=%v text=%q", err, toolText(rejectEmptyRes))
+	}
+
+	// 2. Upload-only + image,audio without ffmpeg or omni narrows enum, removes media_roots, adds WAV note, omits omni hint.
+	subCfg := config.Default()
+	subCfg.MediaRoots = []string{}
+	subCfg.EnableMediaUpload = true
+	subCfg.MediaModalities = []string{"image", "audio"}
+	subCfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+	subSvc := decide.NewService(subCfg)
+	subSvc.FFmpegAvailable = false
+	subSess := connect(t, subSvc)
+
+	subTools, err := subSess.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools(subset): %v", err)
+	}
+	for _, tl := range subTools.Tools {
+		if tl.Name != "decide" {
+			continue
+		}
+		raw, _ := json.Marshal(tl.InputSchema)
+		s := string(raw)
+		var schemaDoc struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		_ = json.Unmarshal(raw, &schemaDoc)
+		mediaDesc := schemaDoc.Properties["media"].Description
+		modelDesc := schemaDoc.Properties["model"].Description
+		if !strings.Contains(tl.Description, "out-of-band media: image, audio") {
+			t.Fatalf("expected decide description to list enabled modalities, got %q", tl.Description)
+		}
+		if !strings.Contains(s, `"enum":["image","audio"]`) {
+			t.Fatalf("expected narrowed media.kind enum in schema, got %s", s)
+		}
+		if strings.Contains(s, "media_roots") {
+			t.Fatalf("did not expect media_roots when local media is disabled, got %s", s)
+		}
+		if !strings.Contains(mediaDesc, "uploaded media://<id> handles") {
+			t.Fatalf("expected upload handle hint in media description, got %q", mediaDesc)
+		}
+		if !strings.Contains(mediaDesc, "16 kHz mono 16-bit PCM .wav") {
+			t.Fatalf("expected WAV-only note when ffmpeg is unavailable, got %q", mediaDesc)
+		}
+		if strings.Contains(modelDesc, "omni") || strings.Contains(s, "omni") {
+			t.Fatalf("did not expect omni routing note without omni tier, got %s", s)
+		}
+	}
+
+	ldSubRes, err := subSess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_deciders",
+		Arguments: map[string]any{"include_upstream": false},
+	})
+	if err != nil || ldSubRes.IsError {
+		t.Fatalf("list_deciders(subset): err=%v res=%+v", err, ldSubRes)
+	}
+	var ldSub decide.ListDecidersResult
+	mustDecodeToolJSON(t, ldSubRes, &ldSub)
+	if !ldSub.Media.Enabled || !slices.Equal(ldSub.Media.Modalities, []string{"image", "audio"}) ||
+		!slices.Equal(ldSub.Media.Transports, []string{"upload"}) || ldSub.Media.FFmpegAvailable {
+		t.Fatalf("unexpected subset media capabilities: %+v", ldSub.Media)
+	}
+
+	localRejectRes, err := subSess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"media":     []string{pngPath},
+			"questions": map[string]any{"ok": map[string]any{"type": "noul", "instructions": "Clear?"}},
+		},
+	})
+	if err != nil || !localRejectRes.IsError || !strings.Contains(toolText(localRejectRes), "local filesystem media paths are disabled") {
+		t.Fatalf("expected local path rejection when media_roots is empty, got err=%v text=%q", err, toolText(localRejectRes))
+	}
+
+	// 3. With ffmpeg and omni tier available, WAV note is omitted and omni routing reflects enabled modalities.
+	omniCfg := subCfg
+	omniCfg.Tiers["omni"] = config.TierConfig{Model: "clef-omni"}
+	omniSvc := decide.NewService(omniCfg)
+	omniSvc.FFmpegAvailable = true
+	omniSess := connect(t, omniSvc)
+
+	omniTools, err := omniSess.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools(omni): %v", err)
+	}
+	for _, tl := range omniTools.Tools {
+		if tl.Name != "decide" {
+			continue
+		}
+		raw, _ := json.Marshal(tl.InputSchema)
+		s := string(raw)
+		if strings.Contains(s, "ffmpeg unavailable") {
+			t.Fatalf("did not expect ffmpeg unavailable note when FFmpegAvailable=true, got %s", s)
+		}
+		if !strings.Contains(s, "fast for text/image, omni for audio") {
+			t.Fatalf("expected modality-accurate omni routing note, got %s", s)
+		}
+	}
 }

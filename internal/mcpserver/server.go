@@ -33,7 +33,7 @@ func New(svc *decide.Service) *mcp.Server {
 		Version: version.Version,
 	}, &mcp.ServerOptions{
 		Capabilities: caps,
-		Instructions: ServerInstructions(svc.Cfg),
+		Instructions: serverInstructions(svc.Cfg, svc.FFmpegAvailable),
 	})
 
 	if err := registerSkills(srv); err != nil {
@@ -47,11 +47,16 @@ func New(svc *decide.Service) *mcp.Server {
 		OpenWorldHint:   boolPtr(true),
 	}
 
+	decideDesc := "Evaluate one state or a batch items map against 1..400 typed questions in a single pass."
+	if svc.Cfg.MediaEnabled() {
+		decideDesc = fmt.Sprintf("Evaluate one state (with optional out-of-band media: %s) or a batch items map against 1..400 typed questions in a single pass.", strings.Join(svc.Cfg.EffectiveMediaModalities(), ", "))
+	}
+
 	srv.AddTool(&mcp.Tool{
 		Name:        "decide",
 		Title:       "Decide",
-		Description: "Evaluate one state (with optional out-of-band media) or a batch items map against 1..400 typed questions in a single pass.",
-		InputSchema: buildDecideSchema(svc.Cfg),
+		Description: decideDesc,
+		InputSchema: buildDecideSchema(svc.Cfg, svc.FFmpegAvailable),
 		Annotations: roAnnotations,
 	}, handleDecide(svc))
 
@@ -59,7 +64,7 @@ func New(svc *decide.Service) *mcp.Server {
 		Name:        "what_if",
 		Title:       "What-If Comparison",
 		Description: "Compare 2..16 named counterfactual scenarios (state or RFC 7396 merge patch) against one shared question rubric.",
-		InputSchema: buildWhatIfSchema(svc.Cfg),
+		InputSchema: buildWhatIfSchema(svc.Cfg, svc.FFmpegAvailable),
 		Annotations: roAnnotations,
 	}, handleWhatIf(svc))
 
@@ -74,7 +79,7 @@ func New(svc *decide.Service) *mcp.Server {
 	srv.AddTool(&mcp.Tool{
 		Name:        "list_deciders",
 		Title:       "List Deciders",
-		Description: "List configured semantic tiers and optional live upstream decision models.",
+		Description: "List configured semantic tiers, server media capabilities, and optional live upstream decision models.",
 		InputSchema: buildListDecidersSchema(svc.Cfg),
 		Annotations: roAnnotations,
 	}, handleListDeciders(svc))
@@ -402,12 +407,11 @@ func toolError(ctx context.Context, cfg config.Config, err error) *mcp.CallToolR
 	}
 }
 
-func buildDecideSchema(cfg config.Config) map[string]any {
+func buildDecideSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
 	props := map[string]any{
 		"state": map[string]any{
 			"description": "Structured JSON value, string, or null representing the evaluation subject.",
 		},
-		"media":     mediaArraySchema(cfg),
 		"items":     itemsSchema(cfg),
 		"questions": questionsSchema(cfg),
 		"model":     modelPropertySchema(cfg),
@@ -422,6 +426,9 @@ func buildDecideSchema(cfg config.Config) map[string]any {
 			"description": "Optional prefix cache key forwarded as prompt_cache_key on /v1/decisions.",
 		},
 	}
+	if cfg.MediaEnabled() {
+		props["media"] = mediaArraySchema(cfg, ffmpegAvailable)
+	}
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -430,7 +437,17 @@ func buildDecideSchema(cfg config.Config) map[string]any {
 	}
 }
 
-func buildWhatIfSchema(cfg config.Config) map[string]any {
+func buildWhatIfSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
+	scenarioProps := map[string]any{
+		"state": map[string]any{"description": "Explicit scenario state replacing base_state."},
+		"patch": map[string]any{"description": "RFC 7396 JSON merge patch applied over base_state."},
+		"model": modelPropertySchema(cfg),
+	}
+	scenariosDesc := "2 to 16 named scenarios as a native JSON object; each provides either state or RFC 7396 merge patch over base_state, plus optional model."
+	if cfg.MediaEnabled() {
+		scenarioProps["media"] = mediaArraySchema(cfg, ffmpegAvailable)
+		scenariosDesc = "2 to 16 named scenarios as a native JSON object; each provides either state or RFC 7396 merge patch over base_state, plus optional media/model."
+	}
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -443,16 +460,11 @@ func buildWhatIfSchema(cfg config.Config) map[string]any {
 				"type":          "object",
 				"minProperties": decide.MinWhatIfScenarios,
 				"maxProperties": decide.MaxWhatIfScenarios,
-				"description":   "2 to 16 named scenarios as a native JSON object; each provides either state or RFC 7396 merge patch over base_state, plus optional media/model.",
+				"description":   scenariosDesc,
 				"additionalProperties": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
-					"properties": map[string]any{
-						"state": map[string]any{"description": "Explicit scenario state replacing base_state."},
-						"patch": map[string]any{"description": "RFC 7396 JSON merge patch applied over base_state."},
-						"media": mediaArraySchema(cfg),
-						"model": modelPropertySchema(cfg),
-					},
+					"properties":           scenarioProps,
 				},
 			},
 			"questions": questionsSchema(cfg),
@@ -530,9 +542,10 @@ func modelPropertySchema(cfg config.Config) map[string]any {
 			"description": "Optional tier name. Tier locking is active; raw model IDs are disabled.",
 		}
 	}
-	desc := "Optional tier name or explicit upstream model ID. Omit for automatic routing (fast for text/image, omni for audio/video)."
+	routing := autoRoutingDescription(cfg)
+	desc := fmt.Sprintf("Optional tier name or explicit upstream model ID. Omit for %s.", routing)
 	if len(tiers) > 0 {
-		desc = fmt.Sprintf("Optional tier name (%s) or upstream model ID. Omit for automatic routing.", strings.Join(tiers, ", "))
+		desc = fmt.Sprintf("Optional tier name (%s) or upstream model ID. Omit for %s.", strings.Join(tiers, ", "), routing)
 	}
 	return map[string]any{
 		"type":        "string",
@@ -540,17 +553,23 @@ func modelPropertySchema(cfg config.Config) map[string]any {
 	}
 }
 
-func mediaArraySchema(cfg config.Config) map[string]any {
-	sources := []string{"local paths inside media_roots"}
+func mediaArraySchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
+	var sources []string
+	if cfg.LocalMediaEnabled() {
+		sources = append(sources, "local paths inside media_roots")
+	}
 	if cfg.EnableMediaUpload {
 		sources = append(sources, "uploaded media://<id> handles")
 	}
 	if cfg.AllowRemoteMedia {
 		sources = append(sources, "allowlisted https:// URLs")
 	}
+	mods := cfg.EffectiveMediaModalities()
+	desc := fmt.Sprintf("Optional %s media references (%s) or {path, kind?} objects.", strings.Join(mods, "/"), strings.Join(sources, ", "))
+	desc += wavOnlyAudioHint(mods, ffmpegAvailable)
 	return map[string]any{
 		"type":        "array",
-		"description": "Optional media references (" + strings.Join(sources, ", ") + ") or {path, kind?} objects.",
+		"description": desc,
 		"items": map[string]any{
 			"oneOf": []any{
 				map[string]any{"type": "string"},
@@ -560,7 +579,7 @@ func mediaArraySchema(cfg config.Config) map[string]any {
 					"required":             []string{"path"},
 					"properties": map[string]any{
 						"path": map[string]any{"type": "string"},
-						"kind": map[string]any{"type": "string", "enum": []string{"image", "audio", "video", "file"}},
+						"kind": map[string]any{"type": "string", "enum": mods},
 					},
 				},
 			},

@@ -37,6 +37,9 @@ const (
 // TierOrder defines canonical display and enum ordering for semantic tiers.
 var TierOrder = []string{"fast", "accurate", "omni"}
 
+// AllMediaModalities defines canonical display and enum ordering for supported media kinds.
+var AllMediaModalities = []string{"image", "audio", "video", "file"}
+
 // Duration parses duration strings (e.g. "60s") cleanly from TOML and JSON.
 type Duration struct {
 	time.Duration
@@ -126,6 +129,7 @@ type Config struct {
 	LockTiers                bool                  `toml:"lock_tiers"`
 	EnableSpans              bool                  `toml:"enable_spans"`
 	MediaRoots               []string              `toml:"media_roots"`
+	MediaModalities          []string              `toml:"media_modalities"`
 	MaxMediaBytes            int64                 `toml:"max_media_bytes"`
 	MaxMediaCount            int                   `toml:"max_media_count"`
 	AllowRemoteMedia         bool                  `toml:"allow_remote_media"`
@@ -240,8 +244,16 @@ func Load(explicitPath string) (Config, error) {
 				return Config{}, fmt.Errorf("read config %s: %w", path, err)
 			}
 		} else if !info.IsDir() {
-			if _, err := toml.DecodeFile(path, &cfg); err != nil {
+			md, err := toml.DecodeFile(path, &cfg)
+			if err != nil {
 				return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+			}
+			// Preserve explicit empty TOML arrays as non-nil so Validate() distinguishes them from unset defaults.
+			if md.IsDefined("media_roots") && len(cfg.MediaRoots) == 0 {
+				cfg.MediaRoots = []string{}
+			}
+			if md.IsDefined("media_modalities") && len(cfg.MediaModalities) == 0 {
+				cfg.MediaModalities = []string{}
 			}
 			cfg.ConfigPath = path
 		}
@@ -304,17 +316,33 @@ func applyEnv(cfg *Config) error {
 		cfg.EnableSpans = b
 	}
 	if v, ok := os.LookupEnv("WHAT_IF_MEDIA_ROOTS"); ok && strings.TrimSpace(v) != "" {
-		roots := filepath.SplitList(v)
-		cleaned := make([]string, 0, len(roots))
-		for _, r := range roots {
-			r = strings.TrimSpace(r)
-			if r != "" {
-				cleaned = append(cleaned, r)
+		trimmed := strings.TrimSpace(v)
+		if strings.EqualFold(trimmed, "none") {
+			cfg.MediaRoots = []string{}
+		} else {
+			roots := filepath.SplitList(v)
+			cleaned := make([]string, 0, len(roots))
+			for _, r := range roots {
+				r = strings.TrimSpace(r)
+				if r != "" {
+					cleaned = append(cleaned, r)
+				}
+			}
+			if len(cleaned) > 0 {
+				cfg.MediaRoots = cleaned
 			}
 		}
-		if len(cleaned) > 0 {
-			cfg.MediaRoots = cleaned
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_MEDIA_MODALITIES"); ok && strings.TrimSpace(v) != "" {
+		tokens := splitCSV(v)
+		if len(tokens) == 0 {
+			return fmt.Errorf("invalid WHAT_IF_MEDIA_MODALITIES %q: expected comma-separated modalities (image, audio, video, file, all, or none)", v)
 		}
+		parsed, err := parseMediaModalities(tokens)
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_MEDIA_MODALITIES %q: %w", v, err)
+		}
+		cfg.MediaModalities = parsed
 	}
 	if err := setPositiveIntEnv(&cfg.MaxMediaBytes, "WHAT_IF_MAX_MEDIA_BYTES"); err != nil {
 		return err
@@ -599,8 +627,15 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.FFmpegPath) == "" {
 		c.FFmpegPath = "ffmpeg"
 	}
-	if len(c.MediaRoots) == 0 {
-		c.MediaRoots = []string{"."}
+	if err := c.normalizeMediaRoots(); err != nil {
+		return err
+	}
+	if c.MediaModalities != nil {
+		mods, err := parseMediaModalities(c.MediaModalities)
+		if err != nil {
+			return err
+		}
+		c.MediaModalities = mods
 	}
 	if c.RemoteMediaTimeout.Duration <= 0 {
 		c.RemoteMediaTimeout = Duration{Duration: DefaultRemoteMediaTimeout}
@@ -779,6 +814,136 @@ func (c Config) ConfiguredTierNames() []string {
 	return out
 }
 
+func (c *Config) normalizeMediaRoots() error {
+	if c.MediaRoots == nil {
+		c.MediaRoots = []string{"."}
+		return nil
+	}
+	if len(c.MediaRoots) == 0 {
+		return nil
+	}
+	cleaned := make([]string, 0, len(c.MediaRoots))
+	hasNone := false
+	for _, r := range c.MediaRoots {
+		trimmed := strings.TrimSpace(r)
+		if trimmed == "" {
+			continue
+		}
+		if strings.EqualFold(trimmed, "none") {
+			hasNone = true
+			continue
+		}
+		cleaned = append(cleaned, trimmed)
+	}
+	switch {
+	case hasNone && len(cleaned) > 0:
+		return errors.New(`cannot combine "none" with paths in media_roots`)
+	case hasNone:
+		c.MediaRoots = []string{}
+	case len(cleaned) == 0:
+		return errors.New("media_roots contains only empty entries")
+	default:
+		c.MediaRoots = cleaned
+	}
+	return nil
+}
+
+func parseMediaModalities(raw []string) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if len(raw) == 0 {
+		return []string{}, nil
+	}
+	seen := make(map[string]bool, len(AllMediaModalities))
+	hasNone := false
+	hasAll := false
+	nonEmpty := 0
+	for _, entry := range raw {
+		tok := strings.ToLower(strings.TrimSpace(entry))
+		if tok == "" {
+			continue
+		}
+		nonEmpty++
+		switch tok {
+		case "none":
+			hasNone = true
+		case "all":
+			hasAll = true
+		default:
+			if !slices.Contains(AllMediaModalities, tok) {
+				return nil, fmt.Errorf("unknown media modality %q: expected image, audio, video, file, all, or none", entry)
+			}
+			seen[tok] = true
+		}
+	}
+	if nonEmpty == 0 {
+		return nil, errors.New("media_modalities contains only empty entries")
+	}
+	if hasNone {
+		if hasAll || len(seen) > 0 {
+			return nil, errors.New(`cannot combine "none" with other modalities in media_modalities`)
+		}
+		return []string{}, nil
+	}
+	if hasAll {
+		return slices.Clone(AllMediaModalities), nil
+	}
+	out := make([]string, 0, len(seen))
+	for _, mod := range AllMediaModalities {
+		if seen[mod] {
+			out = append(out, mod)
+		}
+	}
+	return out, nil
+}
+
+// LocalMediaEnabled reports whether workspace filesystem paths inside media_roots are allowed.
+func (c Config) LocalMediaEnabled() bool {
+	return c.MediaRoots == nil || len(c.MediaRoots) > 0
+}
+
+// EffectiveMediaModalities returns the canonical enabled media modalities (never nil).
+func (c Config) EffectiveMediaModalities() []string {
+	if c.MediaModalities == nil {
+		return slices.Clone(AllMediaModalities)
+	}
+	if len(c.MediaModalities) == 0 {
+		return []string{}
+	}
+	parsed, err := parseMediaModalities(c.MediaModalities)
+	if err != nil || parsed == nil {
+		return []string{}
+	}
+	return parsed
+}
+
+// EffectiveMediaTransports returns enabled media input transports in display order (never nil).
+func (c Config) EffectiveMediaTransports() []string {
+	out := make([]string, 0, 3)
+	if c.LocalMediaEnabled() {
+		out = append(out, "local")
+	}
+	if c.EnableMediaUpload {
+		out = append(out, "upload")
+	}
+	if c.AllowRemoteMedia {
+		out = append(out, "remote")
+	}
+	return out
+}
+
+// MediaEnabled reports whether at least one media modality and one media transport are active.
+func (c Config) MediaEnabled() bool {
+	return len(c.EffectiveMediaModalities()) > 0 && len(c.EffectiveMediaTransports()) > 0
+}
+
+// HasTier reports whether the named semantic tier has a non-empty model configured.
+func (c Config) HasTier(name string) bool {
+	tc, ok := c.Tiers[name]
+	return ok && strings.TrimSpace(tc.Model) != ""
+}
+
 // ResolveTarget selects the upstream model, endpoint, wire, and threshold for a request.
 func (c Config) ResolveTarget(requestedModel string, hasAudioOrVideo bool) (ResolvedTarget, error) {
 	req := strings.TrimSpace(requestedModel)
@@ -894,6 +1059,9 @@ func (c Config) Redacted() map[string]any {
 		"lock_tiers":                   c.LockTiers,
 		"enable_spans":                 c.EnableSpans,
 		"media_roots":                  c.MediaRoots,
+		"local_media_enabled":          c.LocalMediaEnabled(),
+		"media_modalities":             c.EffectiveMediaModalities(),
+		"media_transports":             c.EffectiveMediaTransports(),
 		"max_media_bytes":              c.MaxMediaBytes,
 		"max_media_count":              c.MaxMediaCount,
 		"allow_remote_media":           c.AllowRemoteMedia,

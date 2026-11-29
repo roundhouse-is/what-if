@@ -25,8 +25,9 @@ var (
 
 // RemoteFetcher fetches allowlisted HTTPS media URLs with SSRF and size protections.
 type RemoteFetcher struct {
-	AllowHosts []string
-	Timeout    time.Duration
+	AllowHosts        []string
+	Timeout           time.Duration
+	AllowedModalities []string
 
 	lookupIP  func(ctx context.Context, host string) ([]net.IPAddr, error)
 	dialRaw   func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -157,6 +158,9 @@ func (f *RemoteFetcher) Fetch(ctx context.Context, rawURL, declaredKind string, 
 	}
 	kind, err = validateKindAndMIME(label, declaredKind, kind, mime)
 	if err != nil {
+		return Part{}, err
+	}
+	if err := validateAllowedModality(f.AllowedModalities, kind); err != nil {
 		return Part{}, err
 	}
 

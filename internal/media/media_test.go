@@ -194,3 +194,66 @@ func TestParseLocalPathFileURIs(t *testing.T) {
 		})
 	}
 }
+
+func TestLoaderAllowedModalitiesAndDisableLocal(t *testing.T) {
+	root := t.TempDir()
+	pngPath := filepath.Join(root, "ok.png")
+	wavPath := filepath.Join(root, "ok.wav")
+	mp3Path := filepath.Join(root, "note.mp3")
+	for p, data := range map[string][]byte{
+		pngPath: minimalPNG(),
+		wavPath: minimalWAV(),
+		mp3Path: []byte("ID3\x03\x00\x00\x00\x00\x00\x00fake-mp3"),
+	} {
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// DisableLocal rejects filesystem paths even when PNG is inside root.
+	noLocal := Loader{
+		DisableLocal:      true,
+		AllowedModalities: []string{"image"},
+		MaxBytes:          4096,
+		MaxCount:          4,
+	}
+	if _, err := noLocal.LoadAll(context.Background(), []Input{{Path: pngPath}}); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("expected DisableLocal error, got %v", err)
+	}
+
+	// Subset AllowedModalities accepts image and rejects audio before ffmpeg runs.
+	ft := &fakeTranscoder{wav: minimalWAV()}
+	imgOnly := Loader{
+		Roots:             []string{root},
+		AllowedModalities: []string{"image"},
+		MaxBytes:          4096,
+		MaxCount:          4,
+		Transcoder:        ft,
+	}
+	if parts, err := imgOnly.LoadAll(context.Background(), []Input{{Path: "ok.png"}}); err != nil || len(parts) != 1 {
+		t.Fatalf("expected PNG load to succeed, got parts=%+v err=%v", parts, err)
+	}
+	if _, err := imgOnly.LoadAll(context.Background(), []Input{{Path: "ok.wav"}}); err == nil || !strings.Contains(err.Error(), "not enabled") {
+		t.Fatalf("expected disallowed audio WAV error, got %v", err)
+	}
+	if _, err := imgOnly.LoadAll(context.Background(), []Input{{Path: "note.mp3"}}); err == nil || !strings.Contains(err.Error(), "not enabled") {
+		t.Fatalf("expected disallowed MP3 error, got %v", err)
+	}
+	if ft.called {
+		t.Fatal("transcoder must not run when audio modality is disabled")
+	}
+	if _, err := imgOnly.LoadAll(context.Background(), []Input{{Path: "ok.png", Kind: "audio"}}); err == nil {
+		t.Fatal("expected declared disallowed kind to fail fast")
+	}
+
+	// Empty AllowedModalities disables all media inputs.
+	textOnly := Loader{
+		Roots:             []string{root},
+		AllowedModalities: []string{},
+		MaxBytes:          4096,
+		MaxCount:          4,
+	}
+	if _, err := textOnly.LoadAll(context.Background(), []Input{{Path: "ok.png"}}); err == nil || !strings.Contains(err.Error(), "media_modalities is empty") {
+		t.Fatalf("expected empty media_modalities error, got %v", err)
+	}
+}

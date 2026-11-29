@@ -26,7 +26,8 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_ALLOW_MODELS` | empty | Comma-separated allowlist for raw model overrides |
 | `WHAT_IF_LOCK_TIERS` | `false` | Restrict tool schemas and calls to configured tiers only |
 | `WHAT_IF_ENABLE_SPANS` | `false` | Enable `span` / `roundhouse.span` question support |
-| `WHAT_IF_MEDIA_ROOTS` | `$PWD` | OS path-list allowlist (`:` on Unix, `;` on Windows) for local media files |
+| `WHAT_IF_MEDIA_ROOTS` | `$PWD` | OS path-list allowlist (`:` on Unix, `;` on Windows) for local media files; set to `none` (or TOML `[]`) to disable local paths |
+| `WHAT_IF_MEDIA_MODALITIES` | `image,audio,video,file` | Comma-separated subset of `image,audio,video,file`, `all`, or `none` (text-only) |
 | `WHAT_IF_MAX_MEDIA_BYTES` | `26214400` | Maximum bytes per media file, remote fetch, or uploaded artifact (`25 MiB`) |
 | `WHAT_IF_MAX_MEDIA_COUNT` | `8` | Maximum media attachments per `decide` or scenario call |
 | `WHAT_IF_ALLOW_REMOTE_MEDIA` | `false` | Opt-in allowlisted `https://` remote media fetching with SSRF protection |
@@ -71,6 +72,9 @@ api_key_env = "RH_KEY"
 wire = "auto"
 lock_tiers = false
 media_roots = ["."]
+# media_roots = [] # or ["none"] to disable local filesystem media paths on remote HTTP servers
+media_modalities = ["image", "audio", "video", "file"]
+# media_modalities = [] # or ["none"] for text-only deployments
 max_media_bytes = 26214400
 max_media_count = 8
 allow_remote_media = false

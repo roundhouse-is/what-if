@@ -1,5 +1,6 @@
 # November 2026
 
+* **Feature**: [Configure media modalities, local root opt-out, and capability-aware schemas](29-configurable-media-modalities-and-local-opt-out.md) - Added `media_modalities` (`WHAT_IF_MEDIA_MODALITIES`), `media_roots` opt-out (`[]`/`none`), runtime enforcement, capability-aware MCP schemas/instructions, and `list_deciders.media`.
 * **Fix**: [Accept JSON-encoded map and array arguments in MCP tools](29-accept-stringified-mcp-containers.md) - Unwrapped valid JSON-stringified map and array arguments (`questions`, `items`, `scenarios`, `media`, `documents`) in MCP handlers, improved malformed-string diagnostics, and clarified schema descriptions.
 * **Docs**: [Tighten bundled skill and server instructions media guidance](29-refine-bundled-skill-and-instructions.md) - Updated `skills/what-if/SKILL.md`, `ServerInstructions`, and `decide` tool description for out-of-band media modes, unprovided path discipline, question/batch rules, and missing-modality fallbacks.
 * **Feature**: [Add environment variable overrides for media and batch limits](29-add-limit-env-vars.md) - Wired `WHAT_IF_MAX_MEDIA_BYTES`, `WHAT_IF_MAX_MEDIA_COUNT`, `WHAT_IF_MAX_ITEMS`, and `WHAT_IF_MAX_PARALLEL` into `internal/config` with `> 0` validation and tests.
