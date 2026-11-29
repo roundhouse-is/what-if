@@ -62,6 +62,10 @@ List configured semantic tiers (`fast`, `accurate`, `omni`) and, unless `lock_ti
 
 `what-if` implements the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640) with `directoryRead: true`, embedding [the `what-if` Agent Skill](https://github.com/abn/what-if-mcp/tree/main/skills/what-if/SKILL.md) directly inside the binary:
 
-- Capability negotiation advertises `resources` and `extensions["io.modelcontextprotocol/skills"]`.
-- `skills/list` and `skills/get` expose parsed frontmatter and SHA-256 content digests for `skill://what-if/SKILL.md`.
-- `resources/list`, `resources/read`, and `resources/directory/read` serve `skill://what-if/SKILL.md` (`text/markdown`) and `skill://what-if` cleanly without needing separate disk installation.
+| Method | Request Params | Response / Contract |
+|---|---|---|
+| `skills/list` | `{cursor?}` | Catalog containing `skill://what-if/SKILL.md`, parsed YAML `frontmatter`, `resources[]` with `size` and `"sha256:<hex>"` digest, `ttlMs: 300000`, `cacheScope: "public"` |
+| `skills/get` | `{uri}` | Single `skill` manifest entry matching `uri`, or JSON-RPC `-32602` (`ResourceNotFound`) when absent |
+| `resources/list` | `{cursor?}` | Lists `skill://what-if/SKILL.md` (`mimeType: "text/markdown"`, byte `size`, `description`) |
+| `resources/read` | `{uri}` | Returns embedded Markdown text for `skill://what-if/SKILL.md`, or `-32602` when absent |
+| `resources/directory/read` | `{uri, cursor?}` | Returns direct children under `skill://what-if` (with or without trailing `/`), or `-32602` when absent |

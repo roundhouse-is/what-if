@@ -63,6 +63,7 @@
             <div class="tabs" role="tablist" aria-label="Protocol previews">
               <button class="tab-btn" type="button" role="tab" aria-selected="true" data-tab="decide">decide</button>
               <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="what_if">what_if</button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="skills">skills</button>
               <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="cli">cli ask</button>
             </div>
             <button class="copy-btn" type="button">Copy</button>
@@ -96,6 +97,27 @@
             <div class="panel-foot">
               <span class="badge-warn">flipped: true</span>
               <span>picks: hold=pause, promote=ship</span>
+            </div>
+          </div>
+          <div class="tab-pane" data-panel="skills" data-active="false">
+            <pre class="code-block">{
+  "skills": [{
+    "uri": "skill://what-if/SKILL.md",
+    "frontmatter": {
+      "name": "what-if",
+      "description": "Evaluate calibrated noul, choice, scale, counterfactual, and rerank decisions."
+    },
+    "resources": [{
+      "uri": "skill://what-if/SKILL.md",
+      "digest": "sha256:...",
+      "size": 1480
+    }]
+  }]
+}</pre>
+            <div class="panel-foot">
+              <span class="badge-ok">io.modelcontextprotocol/skills</span>
+              <span>directoryRead: true</span>
+              <span>embedded in binary</span>
             </div>
           </div>
           <div class="tab-pane" data-panel="cli" data-active="false">
@@ -138,6 +160,13 @@
             <p>Inspect configured fast, accurate, and omni semantic tiers alongside live upstream capability metadata, or lock callers strictly to configured tiers.</p>
           </article>
         </div>
+        <div class="skill-bar">
+          <div class="skill-bar-copy">
+            <strong>Skills over MCP (SEP-2640)</strong>
+            <span><code>skill://what-if/SKILL.md</code> travels embedded in the binary via <code>io.modelcontextprotocol/skills</code> (<code>skills/list</code>, <code>skills/get</code>, <code>resources/read</code>, <code>resources/directory/read</code>) with SHA-256 digests.</span>
+          </div>
+          <a class="btn btn-secondary" href="/docs/reference/mcp-tools.html#bundled-skill-skills-over-mcp">Read skill spec</a>
+        </div>
       </div>
     </section>
 
@@ -149,11 +178,12 @@
         </div>
         <div class="diagram-frame">
           <svg class="arch-svg" viewBox="0 0 880 180" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Architecture flow from MCP clients and CLI through what-if to upstream decision APIs">
-            <rect class="svg-box" x="12" y="34" width="175" height="112" rx="3"/>
-            <text class="svg-title" x="28" y="64">Callers</text>
-            <text class="svg-sub" x="28" y="88">MCP stdio / Streamable</text>
-            <text class="svg-sub" x="28" y="106">CLI ask / compare / rerank</text>
-            <text class="svg-sub" x="28" y="124">Passes file paths only</text>
+            <rect class="svg-box" x="12" y="28" width="175" height="124" rx="3"/>
+            <text class="svg-title" x="28" y="56">Callers</text>
+            <text class="svg-sub" x="28" y="80">MCP stdio / Streamable</text>
+            <text class="svg-sub" x="28" y="98">Skills over MCP (SKILL.md)</text>
+            <text class="svg-sub" x="28" y="116">CLI ask / compare / rerank</text>
+            <text class="svg-sub" x="28" y="134">Passes file paths only</text>
 
             <path class="svg-line-accent" d="M187 90 H242"/>
             <polygon points="242,90 234,85 234,95" fill="currentColor" class="svg-title"/>

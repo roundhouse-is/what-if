@@ -43,6 +43,33 @@ what-if serve --listen 127.0.0.1:8790
 - MCP Streamable HTTP endpoint: `http://127.0.0.1:8790/_/mcp`
 - Liveness check: `http://127.0.0.1:8790/healthz`
 
+## Discover the bundled Agent Skill
+
+`what-if` embeds its Agent Skill directly inside the binary and serves it via the `io.modelcontextprotocol/skills` MCP extension (`directoryRead: true`) and standard MCP resources:
+
+- Canonical skill URI: `skill://what-if/SKILL.md` (`text/markdown`)
+- Discovery methods: `skills/list`, `skills/get`, `resources/list`, `resources/read`, and `resources/directory/read` (`skill://what-if`)
+
+Clients with Skills over MCP support load guidance directly from the connected server with zero local file installation.
+
+## Run with containers
+
+```bash
+# Minimal scratch runtime (< 11 MB, non-root UID 65532)
+podman run --rm -p 8790:8790 \
+  -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
+  -e WHAT_IF_API_KEY="$RH_KEY" \
+  -e WHAT_IF_SERVER_TOKEN="$MCP_GATEWAY_TOKEN" \
+  -v "$PWD:/work:ro" -e WHAT_IF_MEDIA_ROOTS=/work \
+  ghcr.io/abn/what-if:latest
+
+# Omni runtime (Alpine + ffmpeg for non-WAV audio normalization)
+podman run --rm -p 8790:8790 \
+  -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
+  -e WHAT_IF_API_KEY="$RH_KEY" \
+  ghcr.io/abn/what-if:omni
+```
+
 ## Run from the CLI
 
 ```bash
