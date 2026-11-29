@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0](https://github.com/roundhouse-is/what-if/compare/v0.1.0...v0.2.0) (2026-11-29)
+
+
+### Features
+
+* add Windows builds and path handling ([0921efd](https://github.com/roundhouse-is/what-if/commit/0921efd9b40f934d7fffbc84a1326a5b696327ea))
+* **config:** add media and batch limit env vars ([faf505e](https://github.com/roundhouse-is/what-if/commit/faf505ea00fb678eba9509fdfd537a5fec1aa076))
+* **media:** add opt-in remote fetch and uploads ([74d3178](https://github.com/roundhouse-is/what-if/commit/74d31786b311ed0a28ac184974b57d07260cfef9))
+* **site:** add a pixel professor to the quote ([b56cb20](https://github.com/roundhouse-is/what-if/commit/b56cb2065b66a10e3d27e99f9823726a5f11b474))
+
+
+### Bug Fixes
+
+* **media:** simplify upload ID hex validation ([3d68e11](https://github.com/roundhouse-is/what-if/commit/3d68e1136bc111a5acb00a636c76d47d777494bf))
+
 ## 0.1.0 (2026-11-29)
 
 
