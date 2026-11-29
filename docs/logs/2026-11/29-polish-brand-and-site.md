@@ -19,3 +19,4 @@ Brought the site in line with the design language shared with Roundhouse, Tendri
 - Updated `docs/contribution/development.md` with the site and brand rules.
 - Second pass for lower cognitive load: cut the landing page from nine sections to seven, with shorter copy. Media folds into "How it works" and the scope notes fold into "Works with". Every code box keeps the same height across its tabs at 320, 390, 768 and 1280 px. Touch targets are at least 44 px and nothing scrolls sideways at 320 px. Tab panels are hidden from assistive tech only after the script has run.
 - Marked what-if as a Roundhouse project on the landing page, the social card, the README and the docs nav, and added a short nod to Professor Farnsworth's What-If Machine.
+- Moved the site to `what-if.roundhouse.is`: `site/wrangler.jsonc` now declares it as the Worker's custom domain and turns off the `workers.dev` address. The canonical, Open Graph, sitemap and docs nav links follow.

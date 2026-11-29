@@ -1,6 +1,11 @@
 {
+  // The name must match the Worker in the Cloudflare dashboard.
   "name": "what-if",
   "compatibility_date": "2026-11-01",
+  // The production domain. The roundhouse.is zone must be in the same account as the Worker,
+  // and the deploy token needs Workers Routes and DNS edit on that zone.
+  "routes": [{ "pattern": "what-if.roundhouse.is", "custom_domain": true }],
+  "workers_dev": false,
   "previews": {},
   "assets": {
     "directory": "./dist",
