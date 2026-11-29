@@ -48,7 +48,7 @@ ifeq ($(strip $(HOST_GO)),)
 GO_PREP := mkdir -p .scratch/gocache .scratch/gomodcache
 GO      := $(PODMAN) run --rm --memory=4g --memory-swap=4g --cpus=4 --pids-limit=256 \
 	-v "$(CURDIR):/src:Z" -w /src \
-	-e CGO_ENABLED -e GOCACHE=/src/.scratch/gocache -e GOMODCACHE=/src/.scratch/gomodcache \
+	-e CGO_ENABLED -e GOOS -e GOARCH -e GOCACHE=/src/.scratch/gocache -e GOMODCACHE=/src/.scratch/gomodcache \
 	$(GO_IMAGE) go
 GOFMT   := $(PODMAN) run --rm --memory=2g --memory-swap=2g --cpus=2 \
 	-v "$(CURDIR):/src:Z" -w /src $(GO_IMAGE) gofmt

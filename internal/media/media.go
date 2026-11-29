@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -330,6 +331,10 @@ func needsWAVTranscode(kind, mime string) bool {
 }
 
 func parseLocalPath(raw string) (string, error) {
+	return parseLocalPathForOS(raw, runtime.GOOS)
+}
+
+func parseLocalPathForOS(raw, goos string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", errors.New("media path cannot be empty")
@@ -346,15 +351,27 @@ func parseLocalPath(raw string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("invalid file URI %q: %w", trimmed, err)
 		}
-		if u.Host != "" && u.Host != "localhost" {
+		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
 			return "", fmt.Errorf("non-local file URI host %q is rejected", u.Host)
 		}
 		if u.Path == "" {
 			return "", fmt.Errorf("empty path in file URI %q", trimmed)
 		}
-		return u.Path, nil
+		p := u.Path
+		if goos == "windows" {
+			// RFC 8089 local Windows file URIs carry a leading slash before the drive letter (/C:/...).
+			if len(p) >= 3 && p[0] == '/' && isASCIIAlpha(p[1]) && p[2] == ':' {
+				p = p[1:]
+			}
+			p = strings.ReplaceAll(p, "/", "\\")
+		}
+		return p, nil
 	}
 	return trimmed, nil
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 func resolveContainedRegularFile(roots []string, rawPath string) (string, error) {

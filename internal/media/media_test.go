@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -56,8 +57,14 @@ func TestLoaderContainmentAndSpoofing(t *testing.T) {
 		t.Fatal(err)
 	}
 	linkPath := filepath.Join(root, "escape.png")
+	symlinkCreated := true
 	if err := os.Symlink(secretFile, linkPath); err != nil {
-		t.Fatal(err)
+		if runtime.GOOS == "windows" {
+			t.Logf("skipping symlink escape assertion on Windows without symlink privileges: %v", err)
+			symlinkCreated = false
+		} else {
+			t.Fatal(err)
+		}
 	}
 
 	spoofedWav := filepath.Join(root, "spoofed.wav")
@@ -72,9 +79,11 @@ func TestLoaderContainmentAndSpoofing(t *testing.T) {
 
 	loader := Loader{Roots: []string{root}, MaxBytes: 1 << 20, MaxCount: 4}
 
-	// Symlink escaping media_roots must fail.
-	if _, err := loader.LoadAll(context.Background(), []Input{{Path: "escape.png"}}); err == nil {
-		t.Fatal("expected symlink escape to be rejected")
+	// Symlink escaping media_roots must fail when symlink creation is permitted.
+	if symlinkCreated {
+		if _, err := loader.LoadAll(context.Background(), []Input{{Path: "escape.png"}}); err == nil {
+			t.Fatal("expected symlink escape to be rejected")
+		}
 	}
 	// Traversal outside root must fail.
 	if _, err := loader.LoadAll(context.Background(), []Input{{Path: "../secret.png"}}); err == nil {
@@ -94,7 +103,7 @@ func TestLoaderContainmentAndSpoofing(t *testing.T) {
 		t.Fatalf("expected sniffed image/png, got %+v, %v", parts, err)
 	}
 	// file:// URI inside root succeeds.
-	parts, err = loader.LoadAll(context.Background(), []Input{{Path: "file://" + validPNG}})
+	parts, err = loader.LoadAll(context.Background(), []Input{{Path: localFileURI(validPNG)}})
 	if err != nil || len(parts) != 1 || !strings.HasPrefix(parts[0].DataURL(), "data:image/png;base64,") {
 		t.Fatalf("expected valid PNG part, got %+v, %v", parts, err)
 	}
@@ -143,5 +152,45 @@ func TestLoaderSizeAndTranscode(t *testing.T) {
 	}
 	if _, _, ok := Sniff([]byte{0xFF, 0xFE, 0x41, 0x00}); ok {
 		t.Fatal("UTF-16 LE BOM should not sniff as supported audio")
+	}
+}
+
+func localFileURI(p string) string {
+	if filepath.VolumeName(p) != "" {
+		return "file:///" + filepath.ToSlash(p)
+	}
+	return "file://" + p
+}
+
+func TestParseLocalPathFileURIs(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		goos    string
+		want    string
+		wantErr bool
+	}{
+		{name: "unix_file_uri", raw: "file:///tmp/a%20b.png", goos: "linux", want: "/tmp/a b.png"},
+		{name: "windows_drive_uri", raw: "file:///C:/Users/alice/My%20Docs/a.png", goos: "windows", want: `C:\Users\alice\My Docs\a.png`},
+		{name: "windows_localhost_uri", raw: "file://LOCALHOST/d:/clip.wav", goos: "windows", want: `d:\clip.wav`},
+		{name: "windows_encoded_colon", raw: "file:///C%3A/work/img.png", goos: "windows", want: `C:\work\img.png`},
+		{name: "reject_unc_host_windows", raw: "file://fileserver/share/a.png", goos: "windows", wantErr: true},
+		{name: "reject_remote_host_linux", raw: "file://fileserver/share/a.png", goos: "linux", wantErr: true},
+		{name: "reject_data_url", raw: "data:image/png;base64,AAAA", goos: "windows", wantErr: true},
+		{name: "reject_http_url", raw: "https://example.com/a.png", goos: "linux", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseLocalPathForOS(tc.raw, tc.goos)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %q (%s), got %q", tc.raw, tc.goos, got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("parseLocalPathForOS(%q, %q) = (%q, %v), want (%q, nil)", tc.raw, tc.goos, got, err, tc.want)
+			}
+		})
 	}
 }

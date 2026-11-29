@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -183,13 +182,6 @@ func runDoctor(ctx context.Context, flags *PersistentFlags) DoctorReport {
 }
 
 func resolveBinary(bin string) (string, error) {
-	if filepath.IsAbs(bin) {
-		info, err := os.Stat(bin)
-		if err != nil || info.IsDir() {
-			return "", errors.New("not executable")
-		}
-		return bin, nil
-	}
 	return exec.LookPath(bin)
 }
 

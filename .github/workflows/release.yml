@@ -45,20 +45,28 @@ jobs:
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           LDFLAGS="-s -w -X github.com/roundhouse-is/what-if/internal/version.Version=${VERSION} -X github.com/roundhouse-is/what-if/internal/version.Commit=${COMMIT} -X github.com/roundhouse-is/what-if/internal/version.Date=${DATE}"
           mkdir -p dist
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             os="${target%/*}"
             arch="${target#*/}"
             stage="dist/stage-${os}-${arch}"
+            ext=""
+            if [ "$os" = "windows" ]; then
+              ext=".exe"
+            fi
             mkdir -p "$stage"
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="$LDFLAGS" -o "$stage/what-if" ./cmd/what-if
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="$LDFLAGS" -o "$stage/what-if${ext}" ./cmd/what-if
             cp LICENSE README.md "$stage/"
-            tar -C "$stage" -czf "dist/what-if-${VERSION}-${os}-${arch}.tar.gz" what-if LICENSE README.md
+            if [ "$os" = "windows" ]; then
+              python3 -c 'import pathlib, sys, zipfile; s = pathlib.Path(sys.argv[1]); zf = zipfile.ZipFile(sys.argv[2], "w", compression=zipfile.ZIP_DEFLATED); [zf.write(s / n, arcname=n) for n in ("what-if.exe", "LICENSE", "README.md")]; zf.close()' "$stage" "dist/what-if-${VERSION}-${os}-${arch}.zip"
+            else
+              tar -C "$stage" -czf "dist/what-if-${VERSION}-${os}-${arch}.tar.gz" what-if LICENSE README.md
+            fi
             rm -rf "$stage"
           done
-          ( cd dist && sha256sum *.tar.gz > SHA256SUMS )
+          ( cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS )
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-tarballs
+          name: release-archives
           path: dist/
       - name: Publish GitHub Release assets
         if: inputs.tag_name != '' || github.ref_type == 'tag'

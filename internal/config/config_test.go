@@ -291,3 +291,38 @@ func TestAuthConfigValidationErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultConfigPath(t *testing.T) {
+	clearWhatIfEnv(t)
+
+	xdgDir := filepath.Join(t.TempDir(), "xdg")
+	t.Setenv("XDG_CONFIG_HOME", xdgDir)
+	for _, goos := range []string{"linux", "windows"} {
+		got := defaultConfigPathForOS(goos, func() (string, error) {
+			return filepath.Join("ignored", "appdata"), nil
+		}, func() (string, error) {
+			return filepath.Join("ignored", "home"), nil
+		})
+		want := filepath.Join(xdgDir, "what-if", "config.toml")
+		if got != want {
+			t.Fatalf("XDG_CONFIG_HOME (%s) = %q, want %q", goos, got, want)
+		}
+	}
+
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	unixHome := filepath.Join("home", "alice")
+	if got := defaultConfigPathForOS("linux", nil, func() (string, error) { return unixHome, nil }); got != filepath.Join(unixHome, ".config", "what-if", "config.toml") {
+		t.Fatalf("linux default = %q", got)
+	}
+
+	appData := filepath.Join("Users", "alice", "AppData", "Roaming")
+	if got := defaultConfigPathForOS("windows", func() (string, error) { return appData, nil }, func() (string, error) { return "ignored", nil }); got != filepath.Join(appData, "what-if", "config.toml") {
+		t.Fatalf("windows AppData default = %q", got)
+	}
+
+	winHome := filepath.Join("Users", "alice")
+	if got := defaultConfigPathForOS("windows", func() (string, error) { return "", errors.New("missing appdata") }, func() (string, error) { return winHome, nil }); got != filepath.Join(winHome, ".config", "what-if", "config.toml") {
+		t.Fatalf("windows fallback = %q", got)
+	}
+}

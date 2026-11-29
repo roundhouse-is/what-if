@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -175,12 +176,25 @@ func Default() Config {
 	}
 }
 
-// DefaultConfigPath returns ${XDG_CONFIG_HOME:-~/.config}/what-if/config.toml.
+// DefaultConfigPath returns ${XDG_CONFIG_HOME:-~/.config}/what-if/config.toml on Unix
+// and %AppData%\what-if\config.toml on Windows (honoring XDG_CONFIG_HOME when set).
 func DefaultConfigPath() string {
+	return defaultConfigPathForOS(runtime.GOOS, os.UserConfigDir, os.UserHomeDir)
+}
+
+func defaultConfigPathForOS(goos string, userConfigDir, userHomeDir func() (string, error)) string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
 		return filepath.Join(xdg, "what-if", "config.toml")
 	}
-	home, err := os.UserHomeDir()
+	if goos == "windows" && userConfigDir != nil {
+		if dir, err := userConfigDir(); err == nil && strings.TrimSpace(dir) != "" {
+			return filepath.Join(dir, "what-if", "config.toml")
+		}
+	}
+	if userHomeDir == nil {
+		return ""
+	}
+	home, err := userHomeDir()
 	if err != nil || home == "" {
 		return ""
 	}

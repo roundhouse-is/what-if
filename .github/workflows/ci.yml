@@ -125,3 +125,25 @@ jobs:
           podman run --rm localhost/what-if:ci-omni version
           ffmpeg_ver="$(podman run --rm --entrypoint ffmpeg localhost/what-if:ci-omni -version)"
           printf '%s\n' "${ffmpeg_ver%%$'\n'*}"
+
+  test-windows:
+    name: test (windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Go tests on Windows
+        run: go test -v ./...
+      - name: Verify Windows amd64 and arm64 binaries build
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          go build -o "$env:RUNNER_TEMP\what-if-amd64.exe" ./cmd/what-if
+          $env:GOARCH = "arm64"
+          go build -o "$env:RUNNER_TEMP\what-if-arm64.exe" ./cmd/what-if

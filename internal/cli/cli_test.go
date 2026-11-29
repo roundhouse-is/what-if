@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -92,7 +93,7 @@ func TestCLIAskCompareRerankModelsDoctor(t *testing.T) {
 		"api_key = \"" + apiKey + "\"\n" +
 		"wire = \"systemone\"\n" +
 		"min_confidence = 0.70\n" +
-		"media_roots = [\"" + dir + "\"]\n" +
+		"media_roots = [" + strconv.Quote(dir) + "]\n" +
 		"[tiers.fast]\nmodel = \"clef-flash\"\n"
 	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
 		t.Fatalf("WriteFile config: %v", err)

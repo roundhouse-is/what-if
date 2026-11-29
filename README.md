@@ -25,7 +25,7 @@ The server also advertises the bundled `what-if` Agent Skill (`skill://what-if/S
 go install github.com/roundhouse-is/what-if/cmd/what-if@latest
 ```
 
-Prebuilt binaries for Linux and macOS are on [GitHub Releases](https://github.com/roundhouse-is/what-if/releases). Container images are `ghcr.io/roundhouse-is/what-if:latest` (scratch, non-root) and `ghcr.io/roundhouse-is/what-if:omni` (Alpine with `ffmpeg`).
+Prebuilt binaries for Linux, macOS, and Windows are on [GitHub Releases](https://github.com/roundhouse-is/what-if/releases). Container images are `ghcr.io/roundhouse-is/what-if:latest` (scratch, non-root) and `ghcr.io/roundhouse-is/what-if:omni` (Alpine with `ffmpeg`).
 
 ## Quickstart
 

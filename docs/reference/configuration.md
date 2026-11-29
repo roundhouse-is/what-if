@@ -8,13 +8,13 @@ tags: [reference, config, env, toml]
 
 # Configuration reference
 
-Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, then `${XDG_CONFIG_HOME:-~/.config}/what-if/config.toml` (or `--config`), then built-in defaults.
+Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, then `${XDG_CONFIG_HOME:-~/.config}/what-if/config.toml` on Linux/macOS or `%AppData%\what-if\config.toml` on Windows (honoring `XDG_CONFIG_HOME` when set, or `--config`), then built-in defaults.
 
 ## Environment variables
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `WHAT_IF_CONFIG` | empty | Explicit TOML config file path (overrides XDG default) |
+| `WHAT_IF_CONFIG` | empty | Explicit TOML config file path (overrides default platform config path) |
 | `WHAT_IF_BASE_URL` | `http://127.0.0.1:7700` | Upstream API base URL |
 | `WHAT_IF_API_KEY` | empty | Bearer token (`Authorization: Bearer <key>`) |
 | `WHAT_IF_API_KEY_FILE` | empty | Path to file containing bearer token |
@@ -26,7 +26,7 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_ALLOW_MODELS` | empty | Comma-separated allowlist for raw model overrides |
 | `WHAT_IF_LOCK_TIERS` | `false` | Restrict tool schemas and calls to configured tiers only |
 | `WHAT_IF_ENABLE_SPANS` | `false` | Enable `span` / `roundhouse.span` question support |
-| `WHAT_IF_MEDIA_ROOTS` | `$PWD` | Path-separator-delimited allowlist for local media files |
+| `WHAT_IF_MEDIA_ROOTS` | `$PWD` | OS path-list allowlist (`:` on Unix, `;` on Windows) for local media files |
 | `WHAT_IF_FFMPEG_PATH` | `ffmpeg` | Path or binary name for non-WAV audio transcoding |
 | `WHAT_IF_FFMPEG_TIMEOUT` | `30s` | Maximum runtime per `ffmpeg` transcode invocation |
 | `WHAT_IF_SERVER_TOKEN` | empty | Optional bearer token guarding HTTP `/_/mcp` |
