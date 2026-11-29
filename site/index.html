@@ -40,6 +40,7 @@
       <span class="wordmark">what-if</span>
     </a>
     <nav class="top-nav" aria-label="Site">
+      <a href="#uses">Uses</a>
       <a href="#tools">Tools</a>
       <a class="nav-wide" href="#flow">How it works</a>
       <a href="/docs/">Docs</a>
@@ -176,6 +177,49 @@
     </div>
     <figcaption class="fig-cap">Illustrative values. Your model supplies the real ones.</figcaption>
   </figure>
+</section>
+
+<section id="uses" class="band wrap" aria-labelledby="h-uses">
+  <h2 id="h-uses">What would I use it for?</h2>
+  <p class="sub">Any time an agent or a script needs a yes, a pick or a score it can act on, and needs to know when to hand over to a person.</p>
+
+  <figure class="batch" aria-labelledby="batch-cap">
+    <div class="batch-q"><span class="batch-k">Question</span><span class="batch-qt">Does the sender need an answer today?</span><span class="batch-type">noul</span></div>
+    <ol class="batch-rows">
+      <li>
+        <p class="batch-in"><span class="batch-id">A</span>Payouts have failed for three days.</p>
+        <div class="batch-out"><div class="p is-pick"><span>yes</span><span class="p-bar" aria-hidden="true"><i class="w96"></i></span><span class="p-v">0.96</span></div><span class="st st-ok">Act</span></div>
+      </li>
+      <li>
+        <p class="batch-in"><span class="batch-id">B</span>How do I change my profile picture?</p>
+        <div class="batch-out"><div class="p is-pick"><span>no</span><span class="p-bar" aria-hidden="true"><i class="w97"></i></span><span class="p-v">0.97</span></div><span class="st st-ok">Act</span></div>
+      </li>
+      <li class="is-unsure">
+        <p class="batch-in"><span class="batch-id">C</span>The total on last month's invoice looks odd.</p>
+        <div class="batch-out"><div class="p is-pick"><span>yes</span><span class="p-bar" aria-hidden="true"><i class="w58"></i></span><span class="p-v">0.58</span></div><span class="st st-warn">Uncertain: a person reads it</span></div>
+      </li>
+    </ol>
+    <figcaption id="batch-cap" class="fig-cap">Three messages, one question, one call. Example values.</figcaption>
+  </figure>
+
+  <ul class="rules">
+    <li><strong>The number is how sure the model is.</strong> It is not a grade of the item.</li>
+    <li><strong>Uncertain means a person looks.</strong> Below your floor, what-if flags the answer instead of guessing, and keeps the raw odds.</li>
+    <li><strong>It sorts; you decide.</strong> Keep decisions about people, money and contracts with a person.</li>
+  </ul>
+
+  <table class="uses">
+    <caption class="vh">When what-if helps</caption>
+    <thead><tr><th scope="col">I want to</th><th scope="col">Ask</th><th scope="col">For example</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Check before an agent acts</th><td><code>decide</code>, yes or no</td><td>"Is this answer backed by the sources?" "Is this command safe to run?"</td></tr>
+      <tr><th scope="row">Sort incoming work</th><td><code>decide</code>, pick one</td><td>"Which team: billing, technical or other?" "Is it urgent?"</td></tr>
+      <tr><th scope="row">Screen a list</th><td><code>decide</code>, many items at once</td><td>"Does each vendor meet the policy?" "How well does it fit, 0 to 1?"</td></tr>
+      <tr><th scope="row">Check a file</th><td><code>decide</code> with a path</td><td>"Does this screenshot show an error?" "Does the call mention a refund?"</td></tr>
+      <tr><th scope="row">Read the best sources first</th><td><code>rerank</code></td><td>The three runbooks that best match a failed payout</td></tr>
+      <tr><th scope="row">Compare options</th><td><code>what_if</code></td><td>"Hold the canary or promote it": which answer flips?</td></tr>
+    </tbody>
+  </table>
 </section>
 
 <section id="why" class="band wrap" aria-labelledby="h-why">
