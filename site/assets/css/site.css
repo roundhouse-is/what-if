@@ -179,6 +179,19 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .quote blockquote { margin: 0; font: 400 clamp(20px, 2.4vw, 28px)/1.4 var(--sans); letter-spacing: -0.01em; color: var(--text); }
 .quote figcaption { margin-top: 16px; font: 13px/1.5 var(--mono); color: var(--text-4); }
 .quote cite { font-style: normal; }
+/* An original pixel professor on the mark's square grid, coloured from the palette so it follows the theme. */
+.quote-row { display: grid; grid-template-columns: auto minmax(0, 46ch); gap: 24px 40px; align-items: center; justify-content: start; }
+.prof { display: block; width: clamp(132px, 14vw, 172px); height: auto; }
+.prof .ink { fill: var(--text); }
+.prof .skin { fill: var(--sunken); }
+.prof .line { fill: var(--line-strong); }
+.prof .hair, .prof .coat { fill: var(--surface); }
+.prof .tint { fill: var(--accent-soft); }
+.prof .liquid { fill: var(--accent); }
+@media (max-width: 560px) {
+  .quote-row { grid-template-columns: minmax(0, 1fr); }
+  .prof { width: 112px; }
+}
 @media (max-width: 560px) { .layer { grid-template-columns: minmax(0, 1fr); } }
 
 /* Code */
