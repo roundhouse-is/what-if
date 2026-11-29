@@ -159,7 +159,7 @@ func runDoctor(ctx context.Context, flags *PersistentFlags) DoctorReport {
 		report.Checks = append(report.Checks, DoctorCheck{
 			Name:   "upstream",
 			Status: "fail",
-			Detail: fmt.Sprintf("%s unreachable: %v", cfg.BaseURL, err),
+			Detail: fmt.Sprintf("%s unreachable: %s", cfg.BaseURL, cfg.SanitizeError(err)),
 		})
 	} else {
 		report.Checks = append(report.Checks, DoctorCheck{

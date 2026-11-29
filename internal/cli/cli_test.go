@@ -155,4 +155,14 @@ func TestCLIAskCompareRerankModelsDoctor(t *testing.T) {
 	if err != nil || !strings.Contains(rrOut, `"second doc"`) {
 		t.Fatalf("rerank failed: err=%v out=%s", err, rrOut)
 	}
+
+	// 7. persistent --model flag propagates into config.ModelOverride for ResolveTarget.
+	loaded, err := loadConfig(&PersistentFlags{Config: cfgPath, Model: "custom-model"})
+	if err != nil {
+		t.Fatalf("loadConfig with --model: %v", err)
+	}
+	target, err := loaded.ResolveTarget("", false)
+	if err != nil || target.Model != "custom-model" {
+		t.Fatalf("expected ModelOverride=custom-model to resolve, got target=%+v err=%v", target, err)
+	}
 }

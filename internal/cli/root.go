@@ -39,10 +39,16 @@ type PersistentFlags struct {
 	Wire       string
 	Model      string
 	MediaRoots []string
+	lastCfg    config.Config
 }
 
 // NewRootCmd builds the root Cobra command tree.
 func NewRootCmd() *cobra.Command {
+	cmd, _ := newRootWithFlags()
+	return cmd
+}
+
+func newRootWithFlags() (*cobra.Command, *PersistentFlags) {
 	flags := &PersistentFlags{}
 
 	root := &cobra.Command{
@@ -70,24 +76,24 @@ func NewRootCmd() *cobra.Command {
 		newVersionCmd(),
 	)
 
-	return root
+	return root, flags
 }
 
 // Execute runs the CLI with ctx and returns the POSIX exit code.
 func Execute(ctx context.Context) int {
-	root := NewRootCmd()
+	root, flags := newRootWithFlags()
 	if err := root.ExecuteContext(ctx); err != nil {
 		var exitErr *ExitError
 		if errors.As(err, &exitErr) {
 			if exitErr.Err != nil {
-				fmt.Fprintln(os.Stderr, "error:", exitErr.Err)
+				fmt.Fprintln(os.Stderr, "error:", flags.lastCfg.SanitizeError(exitErr.Err))
 			}
 			if exitErr.Code != 0 {
 				return exitErr.Code
 			}
 			return 1
 		}
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", flags.lastCfg.SanitizeError(err))
 		return 1
 	}
 	return 0
@@ -99,6 +105,7 @@ func loadConfig(flags *PersistentFlags) (config.Config, error) {
 		return config.Config{}, err
 	}
 	applyPersistentOverrides(&cfg, flags)
+	flags.lastCfg = cfg
 	if err := cfg.Validate(); err != nil {
 		return config.Config{}, err
 	}
@@ -111,6 +118,9 @@ func applyPersistentOverrides(cfg *config.Config, flags *PersistentFlags) {
 	}
 	if flags.Wire != "" {
 		cfg.Wire = strings.ToLower(strings.TrimSpace(flags.Wire))
+	}
+	if flags.Model != "" {
+		cfg.ModelOverride = strings.TrimSpace(flags.Model)
 	}
 	if len(flags.MediaRoots) > 0 {
 		cfg.MediaRoots = append([]string(nil), flags.MediaRoots...)
