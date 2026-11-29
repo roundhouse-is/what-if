@@ -1,0 +1,360 @@
+package decide
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sync"
+	"time"
+
+	"github.com/abn/what-if-mcp/internal/config"
+	"github.com/abn/what-if-mcp/internal/media"
+	"github.com/abn/what-if-mcp/internal/wire"
+)
+
+// Service orchestrates validation, media loading, tier resolution, wire calls, and enrichment.
+type Service struct {
+	Cfg    config.Config
+	Loader media.Loader
+	Wire   *wire.Client
+}
+
+// NewService constructs a Service wired with default media loader and HTTP client from cfg.
+func NewService(cfg config.Config) *Service {
+	return &Service{
+		Cfg: cfg,
+		Loader: media.Loader{
+			Roots:    cfg.MediaRoots,
+			MaxBytes: cfg.MaxMediaBytes,
+			MaxCount: cfg.MaxMediaCount,
+			Transcoder: media.FFmpegTranscoder{
+				Binary:  cfg.FFmpegPath,
+				Timeout: cfg.FFmpegTimeout.Duration,
+			},
+		},
+		Wire: wire.NewClient(cfg.Timeout.Duration),
+	}
+}
+
+// DecideRequest covers single-state and batch-items decision evaluation.
+type DecideRequest struct {
+	State         any
+	HasState      bool
+	Media         []media.Input
+	Items         *wire.OrderedMap[any]
+	Questions     *wire.OrderedMap[wire.Question]
+	Model         string
+	MinConfidence *float64
+	CacheKey      string
+}
+
+// DecideResult is returned for single-state evaluations.
+type DecideResult struct {
+	Model      string                           `json:"model"`
+	Tier       string                           `json:"tier,omitempty"`
+	Calibrated bool                             `json:"calibrated"`
+	Answers    *wire.OrderedMap[EnrichedAnswer] `json:"answers"`
+	Usage      wire.Usage                       `json:"usage"`
+	Meta       wire.ReplyMeta                   `json:"meta"`
+}
+
+// BatchMeta summarizes aggregated batch item execution.
+type BatchMeta struct {
+	Model        string  `json:"model"`
+	Tier         string  `json:"tier,omitempty"`
+	ItemCount    int     `json:"item_count"`
+	FailedCount  int     `json:"failed_count"`
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	LatencyMS    float64 `json:"latency_ms"`
+}
+
+// BatchDecideResult is returned when items are supplied.
+type BatchDecideResult struct {
+	Results *wire.OrderedMap[DecideResult] `json:"results"`
+	Errors  *wire.OrderedMap[string]       `json:"errors"`
+	Meta    BatchMeta                      `json:"meta"`
+}
+
+// Decide evaluates either one state (+ optional media) or a batch of items.
+// Returned bool is true when batch items mode ran.
+func (s *Service) Decide(ctx context.Context, req DecideRequest) (*DecideResult, *BatchDecideResult, error) {
+	if req.MinConfidence != nil && (*req.MinConfidence < 0 || *req.MinConfidence > 1) {
+		return nil, nil, fmt.Errorf("min_confidence must be in [0, 1], got %g", *req.MinConfidence)
+	}
+	if err := ValidateQuestions(s.Cfg, req.Questions); err != nil {
+		return nil, nil, err
+	}
+
+	if req.Items != nil && req.Items.Len() > 0 {
+		batch, err := s.decideBatch(ctx, req)
+		return nil, &batch, err
+	}
+
+	res, err := s.decideSingle(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &res, nil, nil
+}
+
+func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideResult, error) {
+	if (!req.HasState || req.State == nil) && len(req.Media) == 0 {
+		return DecideResult{}, errors.New("either state, media, or items must be provided")
+	}
+
+	var parts []media.Part
+	if len(req.Media) > 0 {
+		var err error
+		parts, err = s.Loader.LoadAll(ctx, req.Media)
+		if err != nil {
+			return DecideResult{}, err
+		}
+	}
+
+	hasAV := hasAudioOrVideo(parts)
+	target, err := s.Cfg.ResolveTarget(req.Model, hasAV)
+	if err != nil {
+		return DecideResult{}, err
+	}
+
+	reply, err := s.Wire.Decide(ctx, target, wire.Ask{
+		Model:     target.Model,
+		State:     req.State,
+		HasState:  req.HasState,
+		Media:     parts,
+		Questions: req.Questions,
+		CacheKey:  req.CacheKey,
+	})
+	if err != nil {
+		return DecideResult{}, err
+	}
+
+	minConf := target.MinConfidence
+	if req.MinConfidence != nil {
+		minConf = *req.MinConfidence
+	}
+
+	enriched := EnrichReply(reply, req.Questions, minConf)
+	answeredModel := reply.Model
+	if answeredModel == "" {
+		answeredModel = target.Model
+	}
+	return DecideResult{
+		Model:      answeredModel,
+		Tier:       target.Tier,
+		Calibrated: reply.Meta.Calibrated,
+		Answers:    enriched,
+		Usage:      reply.Usage,
+		Meta:       reply.Meta,
+	}, nil
+}
+
+func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDecideResult, error) {
+	n := req.Items.Len()
+	if n > s.Cfg.MaxItems {
+		return BatchDecideResult{}, fmt.Errorf("too many items (%d > max_items %d)", n, s.Cfg.MaxItems)
+	}
+
+	// Preload any shared context media once before fan-out.
+	var parts []media.Part
+	if len(req.Media) > 0 {
+		var err error
+		parts, err = s.Loader.LoadAll(ctx, req.Media)
+		if err != nil {
+			return BatchDecideResult{}, err
+		}
+	}
+
+	hasAV := hasAudioOrVideo(parts)
+	target, err := s.Cfg.ResolveTarget(req.Model, hasAV)
+	if err != nil {
+		return BatchDecideResult{}, err
+	}
+	minConf := target.MinConfidence
+	if req.MinConfidence != nil {
+		minConf = *req.MinConfidence
+	}
+
+	started := time.Now()
+	itemRes := make([]*DecideResult, n)
+	itemErrs := make([]error, n)
+
+	maxPar := min(s.Cfg.MaxParallel, n)
+	if maxPar < 1 {
+		maxPar = 1
+	}
+	sem := make(chan struct{}, maxPar)
+	var wg sync.WaitGroup
+
+	for i, entry := range req.Items.Entries {
+		wg.Add(1)
+		go func(idx int, key string, rec any) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				itemErrs[idx] = ctx.Err()
+				return
+			}
+
+			statePayload := map[string]any{"item": rec}
+			if req.HasState && req.State != nil {
+				statePayload["context"] = req.State
+			}
+			reply, rerr := s.Wire.Decide(ctx, target, wire.Ask{
+				Model:     target.Model,
+				State:     statePayload,
+				HasState:  true,
+				Media:     parts,
+				Questions: req.Questions,
+				CacheKey:  req.CacheKey,
+			})
+			if rerr != nil {
+				itemErrs[idx] = rerr
+				return
+			}
+			answeredModel := reply.Model
+			if answeredModel == "" {
+				answeredModel = target.Model
+			}
+			itemRes[idx] = &DecideResult{
+				Model:      answeredModel,
+				Tier:       target.Tier,
+				Calibrated: reply.Meta.Calibrated,
+				Answers:    EnrichReply(reply, req.Questions, minConf),
+				Usage:      reply.Usage,
+				Meta:       reply.Meta,
+			}
+		}(i, entry.Key, entry.Value)
+	}
+	wg.Wait()
+
+	outResults := wire.NewOrderedMap[DecideResult]()
+	outErrors := wire.NewOrderedMap[string]()
+	var inTok, outTok int64
+	lastModel := target.Model
+	failed := 0
+
+	for i, entry := range req.Items.Entries {
+		if itemErrs[i] != nil {
+			failed++
+			outErrors.Set(entry.Key, itemErrs[i].Error())
+			continue
+		}
+		if itemRes[i] != nil {
+			res := *itemRes[i]
+			outResults.Set(entry.Key, res)
+			inTok += res.Usage.InputTokens
+			outTok += res.Usage.OutputTokens
+			if res.Model != "" {
+				lastModel = res.Model
+			}
+		}
+	}
+
+	if failed == n {
+		return BatchDecideResult{}, fmt.Errorf("all %d items failed; first error: %v", n, itemErrs[0])
+	}
+
+	latency := float64(time.Since(started).Microseconds()) / 1000.0
+	return BatchDecideResult{
+		Results: outResults,
+		Errors:  outErrors,
+		Meta: BatchMeta{
+			Model:        lastModel,
+			Tier:         target.Tier,
+			ItemCount:    n,
+			FailedCount:  failed,
+			InputTokens:  inTok,
+			OutputTokens: outTok,
+			LatencyMS:    math.Round(latency*100) / 100,
+		},
+	}, nil
+}
+
+// Rerank ranks candidate documents against query via /v1/rerank or noul fallback.
+func (s *Service) Rerank(ctx context.Context, query string, docs []string, topN *int, returnDocs bool, model string) (wire.RerankReply, error) {
+	if query == "" {
+		return wire.RerankReply{}, errors.New("query must not be empty")
+	}
+	if len(docs) == 0 {
+		return wire.RerankReply{}, errors.New("documents must contain at least 1 entry")
+	}
+	target, err := s.Cfg.ResolveTarget(model, false)
+	if err != nil {
+		return wire.RerankReply{}, err
+	}
+	return s.Wire.Rerank(ctx, target, query, docs, topN, returnDocs)
+}
+
+// TierView shows resolved tier configuration without secrets.
+type TierView struct {
+	Name          string  `json:"name"`
+	Model         string  `json:"model"`
+	Wire          string  `json:"wire"`
+	MinConfidence float64 `json:"min_confidence"`
+}
+
+// ListDecidersResult lists configured tiers and optional upstream decision models.
+type ListDecidersResult struct {
+	Tiers      []TierView       `json:"tiers"`
+	LockTiers  bool             `json:"lock_tiers"`
+	Models     []wire.ModelInfo `json:"models,omitempty"`
+	UpstreamOK bool             `json:"upstream_ok"`
+	Note       string           `json:"note,omitempty"`
+}
+
+// ListDeciders returns configured tiers and queries upstream models when permitted.
+func (s *Service) ListDeciders(ctx context.Context, includeUpstream bool) (ListDecidersResult, error) {
+	out := ListDecidersResult{
+		LockTiers: s.Cfg.LockTiers,
+	}
+	for _, name := range config.TierOrder {
+		tc, ok := s.Cfg.Tiers[name]
+		if !ok || tc.Model == "" {
+			continue
+		}
+		minConf := s.Cfg.MinConfidence
+		if tc.MinConfidence != nil {
+			minConf = *tc.MinConfidence
+		}
+		w := s.Cfg.Wire
+		if tc.Wire != "" {
+			w = tc.Wire
+		}
+		out.Tiers = append(out.Tiers, TierView{
+			Name:          name,
+			Model:         tc.Model,
+			Wire:          w,
+			MinConfidence: minConf,
+		})
+	}
+
+	if s.Cfg.LockTiers || !includeUpstream {
+		if s.Cfg.LockTiers && includeUpstream {
+			out.Note = "upstream catalog omitted because lock_tiers is enabled"
+		}
+		return out, nil
+	}
+
+	models, err := s.Wire.ListModels(ctx, s.Cfg.BaseURL, s.Cfg.APIKey)
+	if err != nil {
+		out.Note = fmt.Sprintf("upstream model discovery unavailable: %v", err)
+		return out, nil
+	}
+	out.UpstreamOK = true
+	out.Models = models
+	return out, nil
+}
+
+func hasAudioOrVideo(parts []media.Part) bool {
+	for _, p := range parts {
+		if p.Kind == "audio" || p.Kind == "video" {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,182 @@
+package wire
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/abn/what-if-mcp/internal/config"
+)
+
+const rerankChunkSize = 64
+
+type rerankRequest struct {
+	Model           string   `json:"model"`
+	Query           string   `json:"query"`
+	Documents       []string `json:"documents"`
+	TopN            *int     `json:"top_n,omitempty"`
+	ReturnDocuments bool     `json:"return_documents,omitempty"`
+}
+
+type rerankWireResponse struct {
+	Model   string `json:"model"`
+	Results []struct {
+		Index          int     `json:"index"`
+		RelevanceScore float64 `json:"relevance_score"`
+		Document       *struct {
+			Text string `json:"text"`
+		} `json:"document,omitempty"`
+	} `json:"results"`
+	Usage struct {
+		TotalTokens int64 `json:"total_tokens"`
+	} `json:"usage"`
+}
+
+// Rerank queries POST /v1/rerank and falls back to chunked System One noul checks
+// if the endpoint returns HTTP 404, 405, or 501.
+func (c *Client) Rerank(ctx context.Context, target config.ResolvedTarget, query string, docs []string, topN *int, returnDocs bool) (RerankReply, error) {
+	if len(docs) == 0 {
+		return RerankReply{}, errors.New("documents must not be empty")
+	}
+
+	urlStr, err := endpointURL(target.BaseURL, "/v1/rerank")
+	if err != nil {
+		return RerankReply{}, err
+	}
+
+	reqBody := rerankRequest{
+		Model:           target.Model,
+		Query:           query,
+		Documents:       docs,
+		TopN:            topN,
+		ReturnDocuments: returnDocs,
+	}
+
+	resp, err := c.doJSON(ctx, "POST", urlStr, target.APIKey, reqBody)
+	if err == nil {
+		var parsed rerankWireResponse
+		if uerr := json.Unmarshal(resp.Body, &parsed); uerr != nil {
+			return RerankReply{}, fmt.Errorf("decode rerank response: %w", uerr)
+		}
+		results := make([]RerankResult, 0, len(parsed.Results))
+		for _, r := range parsed.Results {
+			res := RerankResult{
+				Index:          r.Index,
+				RelevanceScore: r.RelevanceScore,
+			}
+			if returnDocs {
+				if r.Document != nil {
+					res.Document = r.Document.Text
+				} else if r.Index >= 0 && r.Index < len(docs) {
+					res.Document = docs[r.Index]
+				}
+			}
+			results = append(results, res)
+		}
+		if topN != nil && *topN > 0 && len(results) > *topN {
+			results = results[:*topN]
+		}
+		meta := extractMeta("rerank", urlStr, resp)
+		if meta.ScoreKind == "" {
+			meta.ScoreKind = "cross-encoder"
+		}
+		return RerankReply{
+			Model:   firstString(parsed.Model, target.Model),
+			Results: results,
+			Usage:   Usage{TotalTokens: parsed.Usage.TotalTokens},
+			Meta:    meta,
+		}, nil
+	}
+
+	if !IsNotFoundOrUnimplemented(err) {
+		return RerankReply{}, err
+	}
+
+	return c.rerankViaNoul(ctx, target, query, docs, topN, returnDocs)
+}
+
+func (c *Client) rerankViaNoul(ctx context.Context, target config.ResolvedTarget, query string, docs []string, topN *int, returnDocs bool) (RerankReply, error) {
+	scores := make([]RerankResult, 0, len(docs))
+	var totalIn, totalOut int64
+	var lastModel string
+	var lastMeta ReplyMeta
+
+	for start := 0; start < len(docs); start += rerankChunkSize {
+		end := min(start+rerankChunkSize, len(docs))
+		qs := NewOrderedMap[Question]()
+		for idx := start; idx < end; idx++ {
+			instrObj := map[string]string{
+				"task":     "Is this document relevant to the query?",
+				"document": docs[idx],
+			}
+			key := fmt.Sprintf("d%d", idx)
+			qs.Set(key, Question{
+				Type:         "noul",
+				Instructions: instrObj,
+			})
+		}
+
+		reply, err := c.Decide(ctx, target, Ask{
+			Model:     target.Model,
+			State:     query,
+			HasState:  true,
+			Questions: qs,
+		})
+		if err != nil {
+			return RerankReply{}, err
+		}
+		lastModel = reply.Model
+		lastMeta = reply.Meta
+		totalIn += reply.Usage.InputTokens
+		totalOut += reply.Usage.OutputTokens
+
+		for idx := start; idx < end; idx++ {
+			key := fmt.Sprintf("d%d", idx)
+			ans, ok := reply.Answers.Get(key)
+			if !ok || ans.Noul == nil {
+				return RerankReply{}, fmt.Errorf("missing noul score for document %d", idx)
+			}
+			res := RerankResult{
+				Index:          idx,
+				RelevanceScore: *ans.Noul,
+			}
+			if returnDocs {
+				res.Document = docs[idx]
+			}
+			scores = append(scores, res)
+		}
+	}
+
+	sort.Slice(scores, func(i, j int) bool {
+		if scores[i].RelevanceScore == scores[j].RelevanceScore {
+			return scores[i].Index < scores[j].Index
+		}
+		return scores[i].RelevanceScore > scores[j].RelevanceScore
+	})
+	if topN != nil && *topN > 0 && len(scores) > *topN {
+		scores = scores[:*topN]
+	}
+
+	lastMeta.ScoreKind = "noul"
+	lastMeta.Warnings = append(lastMeta.Warnings, "rerank_noul_fallback")
+
+	return RerankReply{
+		Model:   firstString(lastModel, target.Model),
+		Results: scores,
+		Usage: Usage{
+			InputTokens:  totalIn,
+			OutputTokens: totalOut,
+			TotalTokens:  totalIn + totalOut,
+		},
+		Meta: lastMeta,
+	}, nil
+}
+
+func firstString(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
