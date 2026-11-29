@@ -40,7 +40,7 @@ All requests send only standard `Authorization: Bearer <key>` and `Content-Type:
 
 | Primitive | Reported fields | Formula |
 |---|---|---|
-| `noul` | `noul`, `confidence`, `uncertain` | `confidence = |2 * noul - 1|` |
+| `noul` | `noul`, `confidence`, `uncertain` | `confidence = \|2 * noul - 1\|` |
 | `choice` | `choice`, `confidence`, `top2_margin`, `uncertain`, `probabilities` | `top2_margin = p1 - p2`; fallback `confidence = (N * p1 - 1) / (N - 1)` |
 | `score` | `score`, `confidence`, `legend`, `uncertain`, `probabilities` | Weighted index `sum(i * p_i)` over ordered levels `0..L-1` |
 | `span` | `spans[]` (`label`, `text`, `start`, `end`, `score`) | Opt-in via `enable_spans`; Unicode code point offsets |

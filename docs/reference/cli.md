@@ -24,10 +24,10 @@ tags: [reference, cli, flags]
 |---|---|---|
 | `what-if mcp` | Run MCP server over `stdio` | Zero stdout logging; logs go to `stderr` |
 | `what-if serve` | Run Streamable HTTP MCP server at `/_/mcp` | `--listen` (default `127.0.0.1:8790`) |
-| `what-if ask` | Evaluate one state and optional media files | `--state` (`@file` or `-`), `--media`, `--noul`, `--choice`, `--score`, `--min-confidence`, `--fail-uncertain`, `--json` |
-| `what-if compare` | Compare 2 to 16 counterfactual scenarios | `--base-state`, `--scenario name=@file`, `--noul`, `--choice`, `--score`, `--json` |
+| `what-if ask` | Evaluate one state and optional media files | `--state` (`@file` or `-`), `--media`, `--noul`, `--choice`, `--score`, `--questions-file`, `--min-confidence`, `--fail-uncertain`, `--json` |
+| `what-if compare` | Compare 2 to 16 counterfactual scenarios | `--base-state`, `--scenario name=@file`, `--noul`, `--choice`, `--score`, `--questions-file`, `--min-confidence`, `--fail-uncertain`, `--json` |
 | `what-if rerank` | Rank documents against a query | `--query`, `--doc`, `--docs-file`, `--top-n`, `--return-documents`, `--json` |
-| `what-if models` | Show configured tiers and live upstream models | `--json` |
+| `what-if models` | Show configured tiers and live upstream models | `--no-upstream`, `--json` |
 | `what-if doctor` | Validate config, media roots, `ffmpeg`, and upstream connectivity | `--json` |
 | `what-if version` | Print build version, commit, and timestamp | None |
 

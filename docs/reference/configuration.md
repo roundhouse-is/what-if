@@ -14,6 +14,7 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `WHAT_IF_CONFIG` | empty | Explicit TOML config file path (overrides XDG default) |
 | `WHAT_IF_BASE_URL` | `http://127.0.0.1:7700` | Upstream API base URL |
 | `WHAT_IF_API_KEY` | empty | Bearer token (`Authorization: Bearer <key>`) |
 | `WHAT_IF_API_KEY_FILE` | empty | Path to file containing bearer token |
@@ -26,6 +27,8 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_LOCK_TIERS` | `false` | Restrict tool schemas and calls to configured tiers only |
 | `WHAT_IF_ENABLE_SPANS` | `false` | Enable `span` / `roundhouse.span` question support |
 | `WHAT_IF_MEDIA_ROOTS` | `$PWD` | Path-separator-delimited allowlist for local media files |
+| `WHAT_IF_FFMPEG_PATH` | `ffmpeg` | Path or binary name for non-WAV audio transcoding |
+| `WHAT_IF_FFMPEG_TIMEOUT` | `30s` | Maximum runtime per `ffmpeg` transcode invocation |
 | `WHAT_IF_SERVER_TOKEN` | empty | Optional bearer token guarding HTTP `/_/mcp` |
 | `WHAT_IF_TIMEOUT` | `60s` | Per-request upstream HTTP timeout |
 
@@ -37,6 +40,14 @@ api_key_env = "RH_KEY"
 wire = "auto"
 lock_tiers = false
 media_roots = ["."]
+max_media_bytes = 26214400
+max_media_count = 8
+max_items = 200
+max_parallel = 8
+ffmpeg_path = "ffmpeg"
+ffmpeg_timeout = "30s"
+server_token_env = "WHAT_IF_SERVER_TOKEN"
+# server_token_file = "/run/secrets/mcp_token"
 
 [tiers.fast]
 model = "clef-flash"

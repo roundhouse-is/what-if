@@ -99,7 +99,7 @@ docs/render: docs/check ## Render OKF docs with site/theme into site/build/docs
 		$(OKF_IMAGE) render --content /content --out /out --theme /theme \
 		--base /docs/ --brand "what-if" --brand-sub docs --title "what-if docs" \
 		--sections "usage:Using what-if,architecture:Architecture,reference:Reference,adr:Decisions,contribution:Contribution" \
-		--nav-links "Website=/,GitHub=https://github.com/abn/what-if-mcp"
+		--nav-links "Website=https://what-if.agync.dev/,GitHub=https://github.com/abn/what-if-mcp"
 
 site/build: docs/render ## Assemble landing page and docs into site/dist
 	rm -rf site/dist
