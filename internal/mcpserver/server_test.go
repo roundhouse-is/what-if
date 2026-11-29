@@ -1,0 +1,465 @@
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/abn/what-if-mcp/internal/config"
+	"github.com/abn/what-if-mcp/internal/decide"
+)
+
+func TestMCPInMemoryEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	pngPath := writeSamplePNG(t, dir, "sample.png")
+	wavPath := writeSampleWAV(t, dir, "sample.wav")
+
+	const secretKey = "super-secret-upstream-key"
+	var sawRoundhouseReqHeader bool
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for k := range r.Header {
+			if strings.HasPrefix(strings.ToLower(k), "x-roundhouse") {
+				sawRoundhouseReqHeader = true
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("x-roundhouse-request-id", "req-mcp-123")
+		w.Header().Set("x-roundhouse-latency-ms", "4.5")
+
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"clef-flash","caps":{"decision":true}},{"id":"clef-omni","caps":{"decision":true}}]}`))
+		case r.Method == "POST" && r.URL.Path == "/v1/rerank":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"message":"not found"}}`))
+		case r.Method == "POST" && r.URL.Path == "/v1/systemone":
+			var req struct {
+				Model     string          `json:"model"`
+				State     any             `json:"state"`
+				Questions json.RawMessage `json:"questions"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+
+			var qs map[string]struct {
+				Type string `json:"type"`
+			}
+			_ = json.Unmarshal(req.Questions, &qs)
+
+			answers := make(map[string]any, len(qs))
+			for id, q := range qs {
+				switch q.Type {
+				case "choice":
+					pick := "approve"
+					probs := map[string]float64{"approve": 0.85, "reject": 0.15}
+					conf := 0.85
+					if strings.Contains(toJSONString(req.State), "drop") {
+						pick = "reject"
+						probs = map[string]float64{"approve": 0.20, "reject": 0.80}
+						conf = 0.80
+					}
+					answers[id] = map[string]any{
+						"type":          "choice",
+						"choice":        pick,
+						"confidence":    conf,
+						"probabilities": probs,
+					}
+				default:
+					prob := 0.90
+					switch id {
+					case "d0":
+						prob = 0.25
+					case "d1":
+						prob = 0.95
+					}
+					answers[id] = map[string]any{
+						"type": "noul",
+						"noul": prob,
+					}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":   req.Model,
+				"answers": answers,
+				"usage":   map[string]int64{"input_tokens": 12, "output_tokens": 4},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	cfg := config.Config{
+		BaseURL:       upstream.URL,
+		APIKey:        secretKey,
+		Wire:          "systemone",
+		MinConfidence: 0.65,
+		MediaRoots:    []string{dir},
+		MaxMediaBytes: 5 << 20,
+		MaxMediaCount: 8,
+		MaxItems:      16,
+		MaxParallel:   4,
+		Timeout:       config.Duration{Duration: 5 * time.Second},
+		FFmpegTimeout: config.Duration{Duration: 5 * time.Second},
+		Tiers: map[string]config.TierConfig{
+			"fast": {Model: "clef-flash"},
+			"omni": {Model: "clef-omni"},
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ct, st := mcp.NewInMemoryTransports()
+	svc := decide.NewService(cfg)
+	srv := New(svc)
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- srv.Run(ctx, st) }()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client.Connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	toolsRes, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(toolsRes.Tools) != 4 {
+		t.Fatalf("expected 4 tools, got %d", len(toolsRes.Tools))
+	}
+
+	// 1. decide with PNG + WAV inside media_roots -> should auto-route to omni.
+	decRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"state": "inspect media",
+			"media": []any{pngPath, wavPath},
+			"questions": map[string]any{
+				"clear": map[string]any{
+					"type":         "noul",
+					"instructions": "Is the recording clear?",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool(decide): %v", err)
+	}
+	if decRes.IsError {
+		t.Fatalf("decide returned tool error: %s", toolText(decRes))
+	}
+	var decPayload struct {
+		Model   string         `json:"model"`
+		Tier    string         `json:"tier"`
+		Meta    map[string]any `json:"meta"`
+		Answers map[string]any `json:"answers"`
+	}
+	mustDecodeToolJSON(t, decRes, &decPayload)
+	if decPayload.Model != "clef-omni" || decPayload.Tier != "omni" {
+		t.Fatalf("expected auto omni routing, got model=%q tier=%q", decPayload.Model, decPayload.Tier)
+	}
+
+	// 2. Out-of-root file must return IsError=true without crashing server or leaking secret.
+	badRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"media": []any{"/etc/passwd"},
+			"questions": map[string]any{
+				"q": map[string]any{"type": "noul", "instructions": "x"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool(bad media) protocol err: %v", err)
+	}
+	if !badRes.IsError {
+		t.Fatalf("expected IsError=true for escaped media path")
+	}
+	if strings.Contains(toolText(badRes), secretKey) {
+		t.Fatalf("secret leaked in tool error")
+	}
+
+	// 3. what_if detects choice flip.
+	wiRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "what_if",
+		Arguments: map[string]any{
+			"base_state": map[string]any{"action": "keep"},
+			"scenarios": map[string]any{
+				"keep": map[string]any{"patch": map[string]any{"note": "unchanged"}},
+				"drop": map[string]any{"patch": map[string]any{"action": "drop"}},
+			},
+			"questions": map[string]any{
+				"verdict": map[string]any{
+					"type":         "choice",
+					"instructions": "Approve change?",
+					"criteria":     map[string]any{"approve": "safe", "reject": "risky"},
+				},
+			},
+		},
+	})
+	if err != nil || wiRes.IsError {
+		t.Fatalf("CallTool(what_if): err=%v isErr=%v text=%s", err, wiRes != nil && wiRes.IsError, toolText(wiRes))
+	}
+	var wiPayload struct {
+		Comparison map[string]struct {
+			Flipped *bool `json:"flipped"`
+		} `json:"comparison"`
+	}
+	mustDecodeToolJSON(t, wiRes, &wiPayload)
+	if wiPayload.Comparison["verdict"].Flipped == nil || !*wiPayload.Comparison["verdict"].Flipped {
+		t.Fatalf("expected flipped=true in comparison: %+v", wiPayload.Comparison)
+	}
+
+	// 4. rerank fallback via System One noul when /v1/rerank returns 404.
+	rrRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "rerank",
+		Arguments: map[string]any{
+			"query":            "database outage",
+			"documents":        []string{"alpha first", "alpha second"},
+			"return_documents": true,
+		},
+	})
+	if err != nil || rrRes.IsError {
+		t.Fatalf("CallTool(rerank): err=%v isErr=%v text=%s", err, rrRes != nil && rrRes.IsError, toolText(rrRes))
+	}
+	var rrPayload struct {
+		Results []struct {
+			Index    int    `json:"index"`
+			Document string `json:"document"`
+		} `json:"results"`
+	}
+	mustDecodeToolJSON(t, rrRes, &rrPayload)
+	if len(rrPayload.Results) != 2 || rrPayload.Results[0].Index != 1 || rrPayload.Results[0].Document != "alpha second" {
+		t.Fatalf("unexpected rerank fallback ordering: %+v", rrPayload)
+	}
+
+	// 5. list_deciders returns tiers and upstream models.
+	ldRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "list_deciders",
+	})
+	if err != nil || ldRes.IsError {
+		t.Fatalf("CallTool(list_deciders): err=%v isErr=%v", err, ldRes != nil && ldRes.IsError)
+	}
+	var ldPayload decide.ListDecidersResult
+	mustDecodeToolJSON(t, ldRes, &ldPayload)
+	if !ldPayload.UpstreamOK || len(ldPayload.Models) != 2 {
+		t.Fatalf("unexpected list_deciders result: %+v", ldPayload)
+	}
+
+	if sawRoundhouseReqHeader {
+		t.Fatalf("upstream observed forbidden x-roundhouse-* request header")
+	}
+
+	cancel()
+	_ = session.Close()
+	<-serverDone
+}
+
+func TestDynamicSchemasLockTiersAndSpans(t *testing.T) {
+	cfg := config.Config{
+		BaseURL:     "http://127.0.0.1:7700",
+		Wire:        "systemone",
+		LockTiers:   true,
+		EnableSpans: true,
+		Tiers: map[string]config.TierConfig{
+			"fast":     {Model: "m1"},
+			"accurate": {Model: "m2"},
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	ct, st := mcp.NewInMemoryTransports()
+	srv := New(decide.NewService(cfg))
+	go func() { _ = srv.Run(ctx, st) }()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "schema-test", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	for _, tl := range tools.Tools {
+		if tl.Name != "decide" {
+			continue
+		}
+		raw, _ := json.Marshal(tl.InputSchema)
+		s := string(raw)
+		if !strings.Contains(s, `"enum":["fast","accurate"]`) {
+			t.Fatalf("expected locked tier enum on model schema, got %s", s)
+		}
+		if !strings.Contains(s, `"span"`) {
+			t.Fatalf("expected span in question type enum when EnableSpans=true, got %s", s)
+		}
+	}
+}
+
+func TestStreamableHTTPServerAndAuth(t *testing.T) {
+	const upstreamKey = "upstream-secret-xyz"
+	const serverTok = "mcp-gateway-token-123"
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"clef-flash","caps":{"decision":true}}]}`))
+	}))
+	defer upstream.Close()
+
+	cfg := config.Config{
+		BaseURL:     upstream.URL,
+		APIKey:      upstreamKey,
+		ServerToken: serverTok,
+		Wire:        "systemone",
+		MediaRoots:  []string{t.TempDir()},
+		Timeout:     config.Duration{Duration: 5 * time.Second},
+		Tiers: map[string]config.TierConfig{
+			"fast": {Model: "clef-flash"},
+		},
+	}
+	svc := decide.NewService(cfg)
+	ts := httptest.NewServer(NewHTTPHandler(svc))
+	defer ts.Close()
+
+	// /healthz stays accessible and redacted.
+	resp, err := http.Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	var healthBuf bytes.Buffer
+	_, _ = healthBuf.ReadFrom(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/healthz status = %d", resp.StatusCode)
+	}
+	bodyStr := healthBuf.String()
+	if strings.Contains(bodyStr, upstreamKey) || strings.Contains(bodyStr, serverTok) {
+		t.Fatalf("secret exposed in /healthz: %s", bodyStr)
+	}
+
+	// Unauthenticated /_/mcp returns 401.
+	unauthResp, err := http.Post(ts.URL+"/_/mcp", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("POST unauthenticated: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", unauthResp.StatusCode)
+	}
+
+	// Authenticated Streamable HTTP client connects and calls list_deciders.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "http-test", Version: "1.0.0"}, nil)
+	httpClient := &http.Client{
+		Transport: bearerRT{token: serverTok, base: http.DefaultTransport},
+	}
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   ts.URL + "/_/mcp",
+		HTTPClient: httpClient,
+	}, nil)
+	if err != nil {
+		t.Fatalf("StreamableClientTransport connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_deciders"})
+	if err != nil || res.IsError {
+		t.Fatalf("HTTP CallTool(list_deciders): err=%v res=%+v", err, res)
+	}
+}
+
+type bearerRT struct {
+	token string
+	base  http.RoundTripper
+}
+
+func (b bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	clone := r.Clone(r.Context())
+	clone.Header.Set("Authorization", "Bearer "+b.token)
+	return b.base.RoundTrip(clone)
+}
+
+func writeSamplePNG(t *testing.T, dir, name string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 15, G: 95, B: 168, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("WriteFile png: %v", err)
+	}
+	return p
+}
+
+func writeSampleWAV(t *testing.T, dir, name string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	var buf bytes.Buffer
+	buf.WriteString("RIFF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(36+4))
+	buf.WriteString("WAVEfmt ")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(16))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(16000))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(32000))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(2))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(16))
+	buf.WriteString("data")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(4))
+	buf.Write([]byte{0, 0, 1, 0})
+	if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("WriteFile wav: %v", err)
+	}
+	return p
+}
+
+func toolText(res *mcp.CallToolResult) string {
+	if res == nil || len(res.Content) == 0 {
+		return ""
+	}
+	if tc, ok := res.Content[0].(*mcp.TextContent); ok {
+		return tc.Text
+	}
+	return ""
+}
+
+func mustDecodeToolJSON(t *testing.T, res *mcp.CallToolResult, out any) {
+	t.Helper()
+	txt := toolText(res)
+	if txt == "" {
+		t.Fatalf("empty text content in CallToolResult")
+	}
+	if err := json.Unmarshal([]byte(txt), out); err != nil {
+		t.Fatalf("unmarshal tool result %q: %v", txt, err)
+	}
+}
+
+func toJSONString(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

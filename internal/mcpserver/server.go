@@ -1,0 +1,545 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/abn/what-if-mcp/internal/config"
+	"github.com/abn/what-if-mcp/internal/decide"
+	"github.com/abn/what-if-mcp/internal/media"
+	"github.com/abn/what-if-mcp/internal/version"
+	"github.com/abn/what-if-mcp/internal/wire"
+)
+
+const maxRerankDocuments = 256
+
+// New constructs an MCP server exposing decide, what_if, rerank, and list_deciders.
+func New(svc *decide.Service) *mcp.Server {
+	srv := mcp.NewServer(&mcp.Implementation{
+		Name:    "what-if",
+		Version: version.Version,
+	}, &mcp.ServerOptions{
+		Instructions: ServerInstructions(svc.Cfg),
+	})
+
+	roAnnotations := &mcp.ToolAnnotations{
+		ReadOnlyHint:    true,
+		IdempotentHint:  true,
+		DestructiveHint: boolPtr(false),
+		OpenWorldHint:   boolPtr(true),
+	}
+
+	srv.AddTool(&mcp.Tool{
+		Name:        "decide",
+		Title:       "Decide",
+		Description: "Evaluate one state (with optional scoped media file paths) or a batch items map against 1..400 typed questions in a single pass.",
+		InputSchema: buildDecideSchema(svc.Cfg),
+		Annotations: roAnnotations,
+	}, handleDecide(svc))
+
+	srv.AddTool(&mcp.Tool{
+		Name:        "what_if",
+		Title:       "What-If Comparison",
+		Description: "Compare 2..16 named counterfactual scenarios (state or RFC 7396 merge patch) against one shared question rubric.",
+		InputSchema: buildWhatIfSchema(svc.Cfg),
+		Annotations: roAnnotations,
+	}, handleWhatIf(svc))
+
+	srv.AddTool(&mcp.Tool{
+		Name:        "rerank",
+		Title:       "Rerank Documents",
+		Description: "Rank 1..256 candidate documents against a query via POST /v1/rerank or chunked System One noul fallback.",
+		InputSchema: buildRerankSchema(svc.Cfg),
+		Annotations: roAnnotations,
+	}, handleRerank(svc))
+
+	srv.AddTool(&mcp.Tool{
+		Name:        "list_deciders",
+		Title:       "List Deciders",
+		Description: "List configured semantic tiers and optional live upstream decision models.",
+		InputSchema: buildListDecidersSchema(svc.Cfg),
+		Annotations: roAnnotations,
+	}, handleListDeciders(svc))
+
+	return srv
+}
+
+// RunStdio serves MCP requests over stdin/stdout until ctx is cancelled or EOF.
+func RunStdio(ctx context.Context, svc *decide.Service) error {
+	return New(svc).Run(ctx, &mcp.StdioTransport{})
+}
+
+func handleDecide(svc *decide.Service) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		raw, err := parseObjectArgs(req)
+		if err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		if err := rejectUnknownKeys(raw, "state", "media", "items", "questions", "model", "min_confidence", "cache_key"); err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+
+		var dr decide.DecideRequest
+		if v, ok := raw["state"]; ok {
+			dr.HasState = true
+			if err := json.Unmarshal(v, &dr.State); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid state: %w", err)), nil
+			}
+		}
+		if v, ok := raw["media"]; ok {
+			if err := json.Unmarshal(v, &dr.Media); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid media: %w", err)), nil
+			}
+		}
+		if v, ok := raw["items"]; ok {
+			if err := json.Unmarshal(v, &dr.Items); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid items: %w", err)), nil
+			}
+		}
+		if v, ok := raw["questions"]; ok {
+			if err := json.Unmarshal(v, &dr.Questions); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid questions: %w", err)), nil
+			}
+		}
+		if v, ok := raw["model"]; ok {
+			if err := json.Unmarshal(v, &dr.Model); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid model: %w", err)), nil
+			}
+		}
+		if v, ok := raw["min_confidence"]; ok {
+			if err := json.Unmarshal(v, &dr.MinConfidence); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid min_confidence: %w", err)), nil
+			}
+		}
+		if v, ok := raw["cache_key"]; ok {
+			if err := json.Unmarshal(v, &dr.CacheKey); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid cache_key: %w", err)), nil
+			}
+		}
+
+		single, batch, err := svc.Decide(ctx, dr)
+		if err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		if batch != nil {
+			return jsonToolResult(svc.Cfg, batch)
+		}
+		return jsonToolResult(svc.Cfg, single)
+	}
+}
+
+func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		raw, err := parseObjectArgs(req)
+		if err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		if err := rejectUnknownKeys(raw, "base_state", "scenarios", "questions", "model", "min_confidence"); err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+
+		var wr decide.WhatIfRequest
+		if v, ok := raw["base_state"]; ok {
+			wr.HasBaseState = true
+			if err := json.Unmarshal(v, &wr.BaseState); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid base_state: %w", err)), nil
+			}
+		}
+		if v, ok := raw["scenarios"]; ok {
+			if err := json.Unmarshal(v, &wr.Scenarios); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid scenarios: %w", err)), nil
+			}
+		}
+		if v, ok := raw["questions"]; ok {
+			if err := json.Unmarshal(v, &wr.Questions); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid questions: %w", err)), nil
+			}
+		}
+		if v, ok := raw["model"]; ok {
+			if err := json.Unmarshal(v, &wr.Model); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid model: %w", err)), nil
+			}
+		}
+		if v, ok := raw["min_confidence"]; ok {
+			if err := json.Unmarshal(v, &wr.MinConfidence); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid min_confidence: %w", err)), nil
+			}
+		}
+
+		res, err := svc.WhatIf(ctx, wr)
+		if err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		return jsonToolResult(svc.Cfg, res)
+	}
+}
+
+type rerankArgs struct {
+	Query           string   `json:"query"`
+	Documents       []string `json:"documents"`
+	TopN            *int     `json:"top_n,omitempty"`
+	ReturnDocuments bool     `json:"return_documents,omitempty"`
+	Model           string   `json:"model,omitempty"`
+}
+
+func handleRerank(svc *decide.Service) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		raw, err := parseObjectArgs(req)
+		if err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		if err := rejectUnknownKeys(raw, "query", "documents", "top_n", "return_documents", "model"); err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		var in rerankArgs
+		if req.Params != nil && len(req.Params.Arguments) > 0 {
+			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid rerank arguments: %w", err)), nil
+			}
+		}
+		if len(in.Documents) > maxRerankDocuments {
+			return toolError(svc.Cfg, fmt.Errorf("documents count %d exceeds maximum %d", len(in.Documents), maxRerankDocuments)), nil
+		}
+		res, err := svc.Rerank(ctx, in.Query, in.Documents, in.TopN, in.ReturnDocuments, in.Model)
+		if err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		return jsonToolResult(svc.Cfg, res)
+	}
+}
+
+type listDecidersArgs struct {
+	IncludeUpstream *bool `json:"include_upstream,omitempty"`
+}
+
+func handleListDeciders(svc *decide.Service) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		raw, err := parseObjectArgsOptional(req)
+		if err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		if err := rejectUnknownKeys(raw, "include_upstream"); err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		var in listDecidersArgs
+		if req.Params != nil && len(req.Params.Arguments) > 0 {
+			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
+				return toolError(svc.Cfg, fmt.Errorf("invalid arguments: %w", err)), nil
+			}
+		}
+		includeUpstream := true
+		if in.IncludeUpstream != nil {
+			includeUpstream = *in.IncludeUpstream
+		}
+		res, err := svc.ListDeciders(ctx, includeUpstream)
+		if err != nil {
+			return toolError(svc.Cfg, err), nil
+		}
+		return jsonToolResult(svc.Cfg, res)
+	}
+}
+
+func parseObjectArgs(req *mcp.CallToolRequest) (map[string]json.RawMessage, error) {
+	if req == nil || req.Params == nil || len(req.Params.Arguments) == 0 {
+		return nil, errors.New("tool arguments object is required")
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(req.Params.Arguments, &raw); err != nil {
+		return nil, fmt.Errorf("arguments must be a JSON object: %w", err)
+	}
+	if raw == nil {
+		return nil, errors.New("tool arguments must be a JSON object")
+	}
+	return raw, nil
+}
+
+func parseObjectArgsOptional(req *mcp.CallToolRequest) (map[string]json.RawMessage, error) {
+	if req == nil || req.Params == nil || len(req.Params.Arguments) == 0 {
+		return map[string]json.RawMessage{}, nil
+	}
+	return parseObjectArgs(req)
+}
+
+func rejectUnknownKeys(raw map[string]json.RawMessage, allowed ...string) error {
+	set := make(map[string]struct{}, len(allowed))
+	for _, k := range allowed {
+		set[k] = struct{}{}
+	}
+	for k := range raw {
+		if _, ok := set[k]; !ok {
+			return fmt.Errorf("unknown argument %q", k)
+		}
+	}
+	return nil
+}
+
+func jsonToolResult(cfg config.Config, v any) (*mcp.CallToolResult, error) {
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		return toolError(cfg, fmt.Errorf("encode result: %w", err)), nil
+	}
+	var structured map[string]any
+	if err := json.Unmarshal(encoded, &structured); err != nil {
+		return toolError(cfg, fmt.Errorf("structure result: %w", err)), nil
+	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: string(encoded)},
+		},
+		StructuredContent: structured,
+	}, nil
+}
+
+func toolError(cfg config.Config, err error) *mcp.CallToolResult {
+	return &mcp.CallToolResult{
+		IsError: true,
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: sanitizeError(cfg, err)},
+		},
+	}
+}
+
+func sanitizeError(cfg config.Config, err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	for _, secret := range collectSecrets(cfg) {
+		msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
+	}
+	return msg
+}
+
+func collectSecrets(cfg config.Config) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	add(cfg.APIKey)
+	add(cfg.ServerToken)
+	for _, tc := range cfg.Tiers {
+		add(tc.APIKey)
+	}
+	return out
+}
+
+func buildDecideSchema(cfg config.Config) map[string]any {
+	props := map[string]any{
+		"state": map[string]any{
+			"description": "Structured JSON value, string, or null representing the evaluation subject.",
+		},
+		"media":     mediaArraySchema(),
+		"items":     itemsSchema(cfg),
+		"questions": questionsSchema(cfg),
+		"model":     modelPropertySchema(cfg),
+		"min_confidence": map[string]any{
+			"type":        "number",
+			"minimum":     0,
+			"maximum":     1,
+			"description": "Optional abstention threshold in [0, 1].",
+		},
+		"cache_key": map[string]any{
+			"type":        "string",
+			"description": "Optional prefix cache key forwarded as prompt_cache_key on /v1/decisions.",
+		},
+	}
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"questions"},
+		"properties":           props,
+	}
+}
+
+func buildWhatIfSchema(cfg config.Config) map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"scenarios", "questions"},
+		"properties": map[string]any{
+			"base_state": map[string]any{
+				"description": "Optional shared baseline JSON state before per-scenario patches.",
+			},
+			"scenarios": map[string]any{
+				"type":          "object",
+				"minProperties": decide.MinWhatIfScenarios,
+				"maxProperties": decide.MaxWhatIfScenarios,
+				"description":   "2 to 16 named scenarios; each provides state and/or RFC 7396 merge patch plus optional media/model.",
+				"additionalProperties": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"state": map[string]any{"description": "Explicit scenario state overriding base_state."},
+						"patch": map[string]any{"description": "RFC 7396 JSON merge patch applied over base_state (or state)."},
+						"media": mediaArraySchema(),
+						"model": modelPropertySchema(cfg),
+					},
+				},
+			},
+			"questions": questionsSchema(cfg),
+			"model":     modelPropertySchema(cfg),
+			"min_confidence": map[string]any{
+				"type":        "number",
+				"minimum":     0,
+				"maximum":     1,
+				"description": "Optional abstention threshold in [0, 1].",
+			},
+		},
+	}
+}
+
+func buildRerankSchema(cfg config.Config) map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"query", "documents"},
+		"properties": map[string]any{
+			"query": map[string]any{
+				"type":        "string",
+				"minLength":   1,
+				"description": "Query string or relevance criterion.",
+			},
+			"documents": map[string]any{
+				"type":        "array",
+				"minItems":    1,
+				"maxItems":    maxRerankDocuments,
+				"description": "Candidate document texts (1..256).",
+				"items":       map[string]any{"type": "string"},
+			},
+			"top_n": map[string]any{
+				"type":        "integer",
+				"minimum":     1,
+				"description": "Maximum number of ranked hits to return.",
+			},
+			"return_documents": map[string]any{
+				"type":        "boolean",
+				"default":     false,
+				"description": "Echo matched document text alongside index and score.",
+			},
+			"model": modelPropertySchema(cfg),
+		},
+	}
+}
+
+func buildListDecidersSchema(cfg config.Config) map[string]any {
+	desc := "Query upstream /v1/models when unlocked."
+	if cfg.LockTiers {
+		desc = "Upstream catalog is suppressed while lock_tiers is enabled."
+	}
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"include_upstream": map[string]any{
+				"type":        "boolean",
+				"default":     true,
+				"description": desc,
+			},
+		},
+	}
+}
+
+func modelPropertySchema(cfg config.Config) map[string]any {
+	tiers := cfg.ConfiguredTierNames()
+	if cfg.LockTiers {
+		return map[string]any{
+			"type":        "string",
+			"enum":        tiers,
+			"description": "Optional tier name. Tier locking is active; raw model IDs are disabled.",
+		}
+	}
+	desc := "Optional tier name or explicit upstream model ID. Omit for automatic routing (fast for text/image, omni for audio/video)."
+	if len(tiers) > 0 {
+		desc = fmt.Sprintf("Optional tier name (%s) or upstream model ID. Omit for automatic routing.", strings.Join(tiers, ", "))
+	}
+	return map[string]any{
+		"type":        "string",
+		"description": desc,
+	}
+}
+
+func mediaArraySchema() map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"description": "Optional local media paths or {path, kind?} objects within configured media_roots.",
+		"items": map[string]any{
+			"oneOf": []any{
+				map[string]any{"type": "string"},
+				map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"path"},
+					"properties": map[string]any{
+						"path": map[string]any{"type": "string"},
+						"kind": map[string]any{"type": "string", "enum": []string{"image", "audio", "video", "file"}},
+					},
+				},
+			},
+		},
+	}
+}
+
+func itemsSchema(cfg config.Config) map[string]any {
+	out := map[string]any{
+		"type":        "object",
+		"description": "Optional keyed map of independent records to evaluate concurrently against the shared questions.",
+	}
+	if cfg.MaxItems > 0 {
+		out["maxProperties"] = cfg.MaxItems
+	}
+	return out
+}
+
+func questionsSchema(cfg config.Config) map[string]any {
+	types := []string{"noul", "choice", "score"}
+	if cfg.EnableSpans {
+		types = append(types, "span")
+	}
+	return map[string]any{
+		"type":          "object",
+		"minProperties": 1,
+		"maxProperties": decide.MaxQuestions,
+		"description":   "1 to 400 named decision questions evaluated in one pass.",
+		"additionalProperties": map[string]any{
+			"type":     "object",
+			"required": []string{"type", "instructions"},
+			"properties": map[string]any{
+				"type": map[string]any{
+					"type": "string",
+					"enum": types,
+				},
+				"instructions": map[string]any{
+					"description": "Question prompt or evaluation instruction.",
+				},
+				"criteria": map[string]any{
+					"description": "noul: {true, false}; choice: map<option, desc|null>; score: ordered array lowest..highest.",
+				},
+				"min_confidence": map[string]any{
+					"type":    "number",
+					"minimum": 0,
+					"maximum": 1,
+				},
+			},
+		},
+	}
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+// Ensure imports used purely via schema/request alignment remain referenced consistently.
+var (
+	_ media.Input
+	_ wire.Question
+)
