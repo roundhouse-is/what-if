@@ -1,8 +1,7 @@
 {
-  // Cloudflare Workers Builds builds and deploys this Worker from the repository: build command
-  // `make site/build`, deploy command `npx wrangler deploy -c site/wrangler.jsonc`, root directory
-  // the repository root. The name must match the Worker in the Cloudflare dashboard, and the
-  // production domain, what-if.roundhouse.is, is attached there as a custom domain.
+  // Cloudflare Workers Builds builds and deploys this Worker: root directory `site`, build command
+  // `make -C .. site/build`, deploy command `npx wrangler deploy`. The name must match the Worker in
+  // the Cloudflare dashboard, and the production domain, what-if.roundhouse.is, is attached there.
   "name": "what-if",
   "compatibility_date": "2026-11-01",
 
