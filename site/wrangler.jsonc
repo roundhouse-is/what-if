@@ -6,7 +6,11 @@
   "compatibility_date": "2026-11-01",
 
   // Pull request builds run `npx wrangler preview`, which refuses to run without this block.
+  // Preview URLs live on workers.dev, so it stays on for them; the canonical links point every
+  // crawler at what-if.roundhouse.is.
   "previews": {},
+  "workers_dev": true,
+  "preview_urls": true,
 
   // Static assets only, no Worker script.
   "assets": {
