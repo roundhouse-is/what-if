@@ -19,3 +19,10 @@ Use `what-if` when you need calibrated probabilistic decisions (`noul`, `choice`
 5. **Handle `uncertain: true` explicitly:** When confidence falls below `min_confidence` (or `top2_margin < 0.15` on `choice`), do not silently guess. Re-run with `model: "accurate"`, clarify missing context, or surface ambiguity.
 6. **Compare variants with `what_if`:** Pass `base_state` plus 2..16 named `scenarios` (`patch` to RFC 7396 merge over `base_state`, or `state` to replace it) to detect choice flips (`flipped: true`) and rank deltas in one bounded-parallel pass.
 7. **Keep rerank responses compact:** Use `rerank` with default `return_documents: false` so candidate texts stay out of agent context (falls back to chunked System One `noul` checks automatically when `/v1/rerank` is unavailable).
+
+## Missing modalities and degraded environments
+
+- **Unsupported modality:** If `decide` fails with a capability error for `image`, `audio`, `video`, or `file` (or no `omni` tier is available in `list_deciders`), switch to a capable model/tier, extract text upstream (OCR/transcript) into `state`, or report the gap rather than retrying the same attachment.
+- **No `ffmpeg` (such as the `scratch` container):** Non-WAV audio cannot be transcoded; supply 16 kHz mono 16-bit PCM `.wav` directly.
+- **Locked tiers:** When `lock_tiers` is active, pass only configured tier names returned by `list_deciders` (never raw model IDs).
+- **Text-only deployments:** When neither `POST /_/media`, allowlisted `https://`, nor shared `media_roots` is available, evaluate structured text in `state` instead of fabricating paths.
