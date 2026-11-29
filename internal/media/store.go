@@ -424,7 +424,7 @@ func isValidUploadID(id string) bool {
 	}
 	for i := 0; i < len(id); i++ {
 		b := id[i]
-		if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) {
+		if (b < '0' || b > '9') && (b < 'a' || b > 'f') {
 			return false
 		}
 	}
