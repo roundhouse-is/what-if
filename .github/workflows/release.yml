@@ -4,9 +4,15 @@ on:
   push:
     tags: ["v[0-9]*.[0-9]*.[0-9]*"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag_name:
+        description: "Release tag to build and publish"
+        type: string
+        required: true
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag_name || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -22,21 +28,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+          ref: ${{ inputs.tag_name || github.ref }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
       - name: Cross-compile static release archives
         env:
-          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+          VERSION: ${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name || 'dev') }}
         run: |
           set -euo pipefail
           COMMIT="$(git rev-parse --short HEAD)"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          LDFLAGS="-s -w -X github.com/abn/what-if-mcp/internal/version.Version=${VERSION} -X github.com/abn/what-if-mcp/internal/version.Commit=${COMMIT} -X github.com/abn/what-if-mcp/internal/version.Date=${DATE}"
+          LDFLAGS="-s -w -X github.com/roundhouse-is/what-if/internal/version.Version=${VERSION} -X github.com/roundhouse-is/what-if/internal/version.Commit=${COMMIT} -X github.com/roundhouse-is/what-if/internal/version.Date=${DATE}"
           mkdir -p dist
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os="${target%/*}"
@@ -49,20 +56,21 @@ jobs:
             rm -rf "$stage"
           done
           ( cd dist && sha256sum *.tar.gz > SHA256SUMS )
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-tarballs
           path: dist/
       - name: Publish GitHub Release assets
-        if: github.ref_type == 'tag'
+        if: inputs.tag_name != '' || github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
         run: |
           set -euo pipefail
-          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" dist/* --clobber
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
           else
-            gh release create "${{ github.ref_name }}" dist/* --generate-notes
+            gh release create "$RELEASE_TAG" dist/* --generate-notes
           fi
 
   image:
@@ -90,21 +98,22 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ inputs.tag_name || github.ref }}
       - name: Ensure podman
         run: |
           if ! command -v podman >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq podman
           fi
       - name: Login to GHCR
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+        if: inputs.tag_name != '' || (github.event_name == 'push' && github.ref_type == 'tag')
         run: podman login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
       - name: Build ${{ matrix.variant }} (${{ matrix.arch }})
         run: |
           set -euo pipefail
-          VERSION="${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}"
+          VERSION="${{ inputs.tag_name || (github.ref_type == 'tag' && github.ref_name || 'dev') }}"
           COMMIT="$(git rev-parse --short HEAD)"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           TAG="${IMAGE}:build-${{ matrix.arch }}${{ matrix.suffix }}"
@@ -115,13 +124,13 @@ jobs:
             --build-arg DATE="$DATE" \
             -t "$TAG" .
       - name: Push per-arch tag
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+        if: inputs.tag_name != '' || (github.event_name == 'push' && github.ref_type == 'tag')
         run: podman push "${IMAGE}:build-${{ matrix.arch }}${{ matrix.suffix }}"
 
   manifest:
     name: publish multi-arch manifests
     needs: image
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: inputs.tag_name != '' || (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -134,8 +143,8 @@ jobs:
         run: podman login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
       - name: Assemble and push runtime and omni manifests
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
-          IS_STABLE: ${{ !contains(github.ref_name, '-') }}
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
+          IS_STABLE: ${{ !contains(inputs.tag_name || github.ref_name, '-') }}
         run: |
           set -euo pipefail
           for kind in runtime omni; do
