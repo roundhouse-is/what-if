@@ -1,5 +1,6 @@
 # November 2026
 
+* **Feature**: [Add composable OAuth 2.1 Resource Server and caller key pass-through](29-add-oauth-and-passthrough-auth.md) - Composable static bearer, JWKS/JWT + RFC 7662 OAuth 2.1 Resource Server auth, RFC 9728 discovery metadata, and same-origin caller key pass-through.
 * **Change**: [Polish the brand, landing page and docs theme](29-polish-brand-and-site.md) - Shared agync design language, fork mark, one palette for landing and docs, and a rewritten landing page.
 * **Feature**: [Enable Skills over MCP for the bundled what-if skill](29-enable-skills-over-mcp.md) - Embedded `skills/what-if/SKILL.md` in the binary and exposed `io.modelcontextprotocol/skills` methods (`skills/list`, `skills/get`, `resources/directory/read`) plus standard MCP resources.
 * **Implementation**: [v0.1 implementation, site theme, containers, and CI/CD](29-implement-v0-1-and-site.md) - Implemented Go core, MCP server, CLI, Agent Skill, Cloudflare landing site, OKF theme, lightweight containers, and GitHub workflows.

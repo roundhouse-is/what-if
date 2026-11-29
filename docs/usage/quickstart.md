@@ -37,11 +37,21 @@ Configure your MCP client with the `what-if` binary:
 ## Run as an HTTP service
 
 ```bash
-what-if serve --listen 127.0.0.1:8790
+# Static bearer guard
+WHAT_IF_SERVER_TOKEN="$MCP_GATEWAY_TOKEN" \
+  what-if serve --listen 127.0.0.1:8790
+
+# OAuth 2.1 Resource Server (JWKS / RFC 7662) + caller upstream key pass-through
+WHAT_IF_AUTH_ISSUER="https://idp.example.com" \
+WHAT_IF_AUTH_REQUIRED_SCOPES="decide:read" \
+WHAT_IF_AUTH_PASSTHROUGH=true \
+  what-if serve --listen 127.0.0.1:8790
 ```
 
 - MCP Streamable HTTP endpoint: `http://127.0.0.1:8790/_/mcp`
+- RFC 9728 Protected Resource Metadata (when OAuth is enabled): `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/_/mcp`
 - Liveness check: `http://127.0.0.1:8790/healthz`
+- With both inbound auth (`server_token` or `[auth]`) and `WHAT_IF_AUTH_PASSTHROUGH=true`, clients send their MCP token in `Authorization: Bearer ...` and their upstream API key in `X-Upstream-API-Key`. With pass-through alone, callers send their upstream key in `Authorization: Bearer ...`.
 
 ## Discover the bundled Agent Skill
 

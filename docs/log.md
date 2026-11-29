@@ -4,6 +4,7 @@ Changes to this documentation bundle: pages added, deprecated, or restructured. 
 
 ## 2026-11-29
 
+* **Feature**: [November 2026](logs/2026-11/29-add-oauth-and-passthrough-auth.md) - Added OAuth 2.1 Resource Server verification (JWKS + RFC 7662), RFC 9728 discovery metadata, and caller key pass-through for `what-if serve`.
 * **Feature**: [November 2026](logs/2026-11/29-enable-skills-over-mcp.md) - Exposed bundled `skills/what-if/SKILL.md` over `io.modelcontextprotocol/skills` and MCP resources.
 * **Implementation**: [November 2026](logs/2026-11/29-implement-v0-1-and-site.md) - Initial v0.1 binary, MCP server, CLI, Cloudflare site, OKF theme, lightweight containers, and CI/CD workflows.
 

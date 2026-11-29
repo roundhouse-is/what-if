@@ -13,6 +13,7 @@ tags: [architecture, wires, mcp, media]
 | Package | Responsibility |
 |---|---|
 | `internal/config` | Precedence loader (defaults, TOML, env, flags), unified tier/model resolver, secret redaction |
+| `internal/auth` | OAuth 2.1 Resource Server verifier (RFC 8414/OIDC discovery, asymmetric JWKS/JWT, RFC 7662 introspection, RFC 9728 metadata) |
 | `internal/media` | Root-contained file resolution, magic-byte sniffer, bounded `ffmpeg` PCM WAV audio transcoder |
 | `internal/wire` | HTTP client with 429/529 retry backoff, 16 MiB cap, and adapters for System One, OpenAI Decisions, OpenRouter, Liquid, Rerank, and Models |
 | `internal/decide` | Pre-flight validation, bounded parallel `items` and `what_if` fan-out, JSON merge patches, `top2_margin`, and `min_confidence` abstention |
@@ -51,3 +52,11 @@ Abstention precedence: question `min_confidence` overrides call `min_confidence`
 ## Skills over MCP
 
 During `initialize`, `internal/mcpserver` declares both `resources` and `extensions["io.modelcontextprotocol/skills"] = {"directoryRead": true}` (SEP-2640). Clients inspect frontmatter and SHA-256 content digests via `skills/list` or `skills/get` before lazily fetching `skill://what-if/SKILL.md` via `resources/read` (or browsing `skill://what-if` via `resources/directory/read`), avoiding context bloat unless an agent invokes the skill.
+
+## HTTP authentication and caller key pass-through
+
+When `what-if serve` runs over HTTP, inbound authentication and outbound caller key pass-through compose independently:
+
+1. **Static bearer (`server_token`):** Constant-time bearer comparison for headless automation and reverse-proxy deployments.
+2. **OAuth 2.1 Resource Server (`[auth]`):** Publishes RFC 9728 metadata at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/_/mcp`, verifies asymmetric JWS tokens (`RS*`, `PS*`, `ES*`, `EdDSA`) via JWKS (rejecting `alg:none` and `HS*`), introspects opaque tokens via RFC 7662 without falling back from invalid JWS signatures, and binds Streamable HTTP sessions to `TokenInfo.UserID`. Static `server_token` remains accepted alongside OAuth when both are configured.
+3. **Caller key pass-through (`auth.passthrough`):** Reads the caller's upstream key from `req.Extra.Header` inside MCP tool handlers (`X-Upstream-API-Key` when combined with static or OAuth inbound auth, `Authorization: Bearer` when standalone) and forwards it only to requests targeting the default `base_url`, never to cross-origin tier backends, while scrubbing passed-through secrets from returned errors.
