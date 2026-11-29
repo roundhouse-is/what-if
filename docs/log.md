@@ -2,6 +2,10 @@
 
 Changes to this documentation bundle: pages added, deprecated, or restructured. Software releases and code changes belong in `CHANGELOG.md`.
 
+## 2026-11-29
+
+* **Implementation**: [November 2026](logs/2026-11/29-implement-v0-1-and-site.md) - Initial v0.1 binary, MCP server, CLI, Cloudflare site, OKF theme, lightweight containers, and CI/CD workflows.
+
 ## 2026-11-01
 
 * **Creation**: [November 2026](logs/2026-11/) - Initial OKF v0.2 documentation bundle for `what-if-mcp`.

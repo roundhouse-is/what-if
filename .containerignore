@@ -1,0 +1,12 @@
+.git/
+.github/
+.scratch/
+.worktrees/
+bin/
+dist/
+docs/
+site/
+skills/
+*.md
+coverage.out
+.DS_Store

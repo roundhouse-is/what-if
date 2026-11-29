@@ -1,0 +1,63 @@
+# syntax=docker/dockerfile:1
+
+FROM docker.io/library/golang:1.26-alpine AS builder
+
+ARG VERSION=dev
+ARG COMMIT=none
+ARG DATE=unknown
+ARG TARGETOS=linux
+ARG TARGETARCH
+
+WORKDIR /src
+
+RUN apk add --no-cache ca-certificates
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+
+RUN GOARCH="${TARGETARCH:-$(go env GOARCH)}" CGO_ENABLED=0 GOOS="${TARGETOS}" \
+    go build -trimpath \
+    -ldflags="-s -w -X github.com/abn/what-if-mcp/internal/version.Version=${VERSION} -X github.com/abn/what-if-mcp/internal/version.Commit=${COMMIT} -X github.com/abn/what-if-mcp/internal/version.Date=${DATE}" \
+    -o /out/what-if ./cmd/what-if
+
+FROM docker.io/library/alpine:3.22 AS omni
+
+ARG VERSION=dev
+
+LABEL org.opencontainers.image.title="what-if-omni" \
+      org.opencontainers.image.description="Omni-modal what-if MCP server with ffmpeg audio normalization" \
+      org.opencontainers.image.source="https://github.com/abn/what-if-mcp" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}"
+
+RUN apk add --no-cache ca-certificates tzdata ffmpeg
+
+COPY --from=builder /out/what-if /what-if
+
+USER 65532:65532
+EXPOSE 8790
+
+ENTRYPOINT ["/what-if"]
+CMD ["serve", "--listen", "0.0.0.0:8790"]
+
+FROM scratch AS runtime
+
+ARG VERSION=dev
+
+LABEL org.opencontainers.image.title="what-if" \
+      org.opencontainers.image.description="Lightweight static scratch image for what-if decision MCP server" \
+      org.opencontainers.image.source="https://github.com/abn/what-if-mcp" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}"
+
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=builder /out/what-if /what-if
+
+USER 65532:65532
+EXPOSE 8790
+
+ENTRYPOINT ["/what-if"]
+CMD ["serve", "--listen", "0.0.0.0:8790"]

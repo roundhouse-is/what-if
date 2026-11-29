@@ -1,0 +1,114 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: |
+          out="$(gofmt -l -s cmd internal)"
+          test -z "$out" || { echo "Unformatted files:"; echo "$out"; exit 1; }
+
+  vet:
+    name: vet and tidy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: |
+          go vet ./...
+          go mod tidy -diff
+
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+
+  test-race:
+    name: test (-race)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: CGO_ENABLED=1 go test -race -v ./...
+
+  docs:
+    name: docs (OKF v0.2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      OKF_VERSION: "0.5.2"
+      OKF_SHA256: "05ecf191f1ef1396cdeefa9a1fd877d491b32b91f2a4a4d06393656e880e90b6"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install and run okf
+        run: |
+          set -euo pipefail
+          okf_tgz="okf_${OKF_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$okf_tgz" \
+            "https://github.com/okfcli/okf/releases/download/v${OKF_VERSION}/${okf_tgz}"
+          echo "${OKF_SHA256}  $RUNNER_TEMP/${okf_tgz}" | sha256sum --check --status -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$RUNNER_TEMP/$okf_tgz" -C "$HOME/.local/bin" okf
+          "$HOME/.local/bin/okf" validate docs/
+          "$HOME/.local/bin/okf" lint docs/
+
+  container:
+    name: container images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Ensure podman
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq podman
+          fi
+      - name: Build and smoke-test runtime and omni images
+        run: |
+          set -euo pipefail
+          podman build -f Containerfile --target runtime -t localhost/what-if:ci .
+          size="$(podman image inspect --format '{{.Size}}' localhost/what-if:ci)"
+          echo "scratch runtime image size: ${size} bytes"
+          test "$size" -lt 26214400
+          podman run --rm localhost/what-if:ci version
+
+          podman build -f Containerfile --target omni -t localhost/what-if:ci-omni .
+          podman run --rm localhost/what-if:ci-omni version
+          podman run --rm --entrypoint ffmpeg localhost/what-if:ci-omni -version | head -n 1

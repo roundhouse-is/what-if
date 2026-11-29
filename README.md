@@ -44,6 +44,15 @@ what-if ask \
   --choice "team=Which team owns this?|billing:Payments and invoices,technical:Bugs and outages,other:Anything else"
 ```
 
+## Containers and website
+
+```bash
+make build        # static binary -> bin/what-if
+make image        # lightweight scratch runtime image (< 20 MB)
+make image/omni   # Alpine + ffmpeg omni runtime image
+make site/build   # assemble Cloudflare static site + OKF docs -> site/dist
+```
+
 ## Documentation
 
 The `docs/` directory is an Open Knowledge Format (OKF v0.2) bundle. See `docs/overview.md`, `docs/reference/mcp-tools.md`, and `docs/usage/quickstart.md`.

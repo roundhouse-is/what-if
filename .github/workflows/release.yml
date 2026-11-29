@@ -1,0 +1,158 @@
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/what-if
+
+jobs:
+  binaries:
+    name: build binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Cross-compile static release archives
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: |
+          set -euo pipefail
+          COMMIT="$(git rev-parse --short HEAD)"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LDFLAGS="-s -w -X github.com/abn/what-if-mcp/internal/version.Version=${VERSION} -X github.com/abn/what-if-mcp/internal/version.Commit=${COMMIT} -X github.com/abn/what-if-mcp/internal/version.Date=${DATE}"
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            stage="dist/stage-${os}-${arch}"
+            mkdir -p "$stage"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="$LDFLAGS" -o "$stage/what-if" ./cmd/what-if
+            cp LICENSE README.md "$stage/"
+            tar -C "$stage" -czf "dist/what-if-${VERSION}-${os}-${arch}.tar.gz" what-if LICENSE README.md
+            rm -rf "$stage"
+          done
+          ( cd dist && sha256sum *.tar.gz > SHA256SUMS )
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-tarballs
+          path: dist/
+      - name: Publish GitHub Release assets
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" dist/* --clobber
+          else
+            gh release create "${{ github.ref_name }}" dist/* --generate-notes
+          fi
+
+  image:
+    name: image (${{ matrix.arch }}, ${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            variant: runtime
+            suffix: ""
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            variant: runtime
+            suffix: ""
+          - runner: ubuntu-24.04
+            arch: amd64
+            variant: omni
+            suffix: "-omni"
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            variant: omni
+            suffix: "-omni"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Ensure podman
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq podman
+          fi
+      - name: Login to GHCR
+        run: podman login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
+      - name: Build and push ${{ matrix.variant }} (${{ matrix.arch }})
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}"
+          COMMIT="$(git rev-parse --short HEAD)"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          TAG="${IMAGE}:build-${{ matrix.arch }}${{ matrix.suffix }}"
+          podman build -f Containerfile --target "${{ matrix.variant }}" \
+            --build-arg TARGETARCH="${{ matrix.arch }}" \
+            --build-arg VERSION="$VERSION" \
+            --build-arg COMMIT="$COMMIT" \
+            --build-arg DATE="$DATE" \
+            -t "$TAG" .
+          podman push "$TAG"
+
+  manifest:
+    name: publish multi-arch manifests
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Ensure podman
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq podman
+          fi
+      - name: Login to GHCR
+        run: podman login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
+      - name: Assemble and push runtime and omni manifests
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          for kind in runtime omni; do
+            suffix=""
+            tag_latest="latest"
+            if [ "$kind" = "omni" ]; then
+              suffix="-omni"
+              tag_latest="omni"
+            fi
+            podman manifest create "${IMAGE}:${tag_latest}"
+            for arch in amd64 arm64; do
+              podman manifest add --arch "$arch" --os linux \
+                "${IMAGE}:${tag_latest}" "docker://${IMAGE}:build-${arch}${suffix}"
+            done
+            podman manifest push --all "${IMAGE}:${tag_latest}"
+            if [ -n "$RELEASE_TAG" ]; then
+              ver_tag="${RELEASE_TAG}${suffix}"
+              podman manifest create "${IMAGE}:${ver_tag}"
+              for arch in amd64 arm64; do
+                podman manifest add --arch "$arch" --os linux \
+                  "${IMAGE}:${ver_tag}" "docker://${IMAGE}:build-${arch}${suffix}"
+              done
+              podman manifest push --all "${IMAGE}:${ver_tag}"
+            fi
+          done
