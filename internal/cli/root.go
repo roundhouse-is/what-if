@@ -1,0 +1,327 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"github.com/abn/what-if-mcp/internal/config"
+	"github.com/abn/what-if-mcp/internal/decide"
+	"github.com/abn/what-if-mcp/internal/wire"
+)
+
+// ExitError pairs an error with an explicit process exit code (e.g. 2 for uncertain).
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+func (e *ExitError) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return fmt.Sprintf("exit status %d", e.Code)
+}
+
+func (e *ExitError) Unwrap() error { return e.Err }
+
+// PersistentFlags are inherited across all what-if subcommands.
+type PersistentFlags struct {
+	Config     string
+	BaseURL    string
+	Wire       string
+	Model      string
+	MediaRoots []string
+}
+
+// NewRootCmd builds the root Cobra command tree.
+func NewRootCmd() *cobra.Command {
+	flags := &PersistentFlags{}
+
+	root := &cobra.Command{
+		Use:           "what-if",
+		Short:         "Omni-modal decision MCP server and CLI",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+
+	pf := root.PersistentFlags()
+	pf.StringVar(&flags.Config, "config", "", "Explicit TOML config file path")
+	pf.StringVar(&flags.BaseURL, "base-url", "", "Override upstream endpoint base URL")
+	pf.StringVar(&flags.Wire, "wire", "", "Override wire (auto, systemone, openai, openrouter, liquid)")
+	pf.StringVar(&flags.Model, "model", "", "Override model ID or semantic tier")
+	pf.StringSliceVar(&flags.MediaRoots, "media-root", nil, "Allowed media root directory (repeatable)")
+
+	root.AddCommand(
+		newMCPCmd(flags),
+		newServeCmd(flags),
+		newAskCmd(flags),
+		newCompareCmd(flags),
+		newRerankCmd(flags),
+		newModelsCmd(flags),
+		newDoctorCmd(flags),
+		newVersionCmd(),
+	)
+
+	return root
+}
+
+// Execute runs the CLI with ctx and returns the POSIX exit code.
+func Execute(ctx context.Context) int {
+	root := NewRootCmd()
+	if err := root.ExecuteContext(ctx); err != nil {
+		var exitErr *ExitError
+		if errors.As(err, &exitErr) {
+			if exitErr.Err != nil {
+				fmt.Fprintln(os.Stderr, "error:", exitErr.Err)
+			}
+			if exitErr.Code != 0 {
+				return exitErr.Code
+			}
+			return 1
+		}
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+func loadConfig(flags *PersistentFlags) (config.Config, error) {
+	cfg, err := config.Load(flags.Config)
+	if err != nil {
+		return config.Config{}, err
+	}
+	applyPersistentOverrides(&cfg, flags)
+	if err := cfg.Validate(); err != nil {
+		return config.Config{}, err
+	}
+	return cfg, nil
+}
+
+func applyPersistentOverrides(cfg *config.Config, flags *PersistentFlags) {
+	if flags.BaseURL != "" {
+		cfg.BaseURL = strings.TrimSpace(flags.BaseURL)
+	}
+	if flags.Wire != "" {
+		cfg.Wire = strings.ToLower(strings.TrimSpace(flags.Wire))
+	}
+	if len(flags.MediaRoots) > 0 {
+		cfg.MediaRoots = append([]string(nil), flags.MediaRoots...)
+	}
+}
+
+func loadService(flags *PersistentFlags) (*decide.Service, error) {
+	cfg, err := loadConfig(flags)
+	if err != nil {
+		return nil, err
+	}
+	return decide.NewService(cfg), nil
+}
+
+func writeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func newTabWriter(w io.Writer) *tabwriter.Writer {
+	return tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+}
+
+// parseStateSpec parses literal values, @filepath references, or "-" for stdin.
+func parseStateSpec(in io.Reader, spec string, provided bool) (any, bool, error) {
+	if !provided {
+		return nil, false, nil
+	}
+	spec = strings.TrimSpace(spec)
+	var raw string
+	switch {
+	case spec == "-":
+		b, err := io.ReadAll(in)
+		if err != nil {
+			return nil, false, fmt.Errorf("read stdin state: %w", err)
+		}
+		raw = strings.TrimSpace(string(b))
+	case strings.HasPrefix(spec, "@"):
+		path := strings.TrimSpace(strings.TrimPrefix(spec, "@"))
+		if path == "" {
+			return nil, false, errors.New("empty @file path")
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, false, fmt.Errorf("read state file %q: %w", path, err)
+		}
+		raw = strings.TrimSpace(string(b))
+	default:
+		raw = spec
+	}
+
+	if raw == "" {
+		return "", true, nil
+	}
+	if looksJSONLiteral(raw) {
+		var val any
+		if err := json.Unmarshal([]byte(raw), &val); err == nil {
+			return val, true, nil
+		} else if raw[0] == '{' || raw[0] == '[' {
+			return nil, false, fmt.Errorf("invalid JSON state: %w", err)
+		}
+	}
+	return raw, true, nil
+}
+
+func looksJSONLiteral(s string) bool {
+	if s == "" {
+		return false
+	}
+	switch s[0] {
+	case '{', '[', '"':
+		return true
+	}
+	if s == "true" || s == "false" || s == "null" {
+		return true
+	}
+	return (s[0] >= '0' && s[0] <= '9') || s[0] == '-'
+}
+
+type questionFlags struct {
+	Noul          []string
+	Choice        []string
+	Score         []string
+	QuestionsFile string
+}
+
+func addQuestionFlags(cmd *cobra.Command, qf *questionFlags) {
+	f := cmd.Flags()
+	f.StringArrayVar(&qf.Noul, "noul", nil, "Yes/no question: id=instructions (repeatable)")
+	f.StringArrayVar(&qf.Choice, "choice", nil, "Choice question: id=instructions|opt1,opt2 (repeatable)")
+	f.StringArrayVar(&qf.Score, "score", nil, "Score question: id=instructions|low,mid,high (repeatable)")
+	f.StringVar(&qf.QuestionsFile, "questions-file", "", "JSON file mapping question IDs to schemas")
+}
+
+func (qf questionFlags) build() (*wire.OrderedMap[wire.Question], error) {
+	qs := wire.NewOrderedMap[wire.Question]()
+	if qf.QuestionsFile != "" {
+		b, err := os.ReadFile(qf.QuestionsFile)
+		if err != nil {
+			return nil, fmt.Errorf("read questions file %q: %w", qf.QuestionsFile, err)
+		}
+		var loaded wire.OrderedMap[wire.Question]
+		if err := json.Unmarshal(b, &loaded); err != nil {
+			return nil, fmt.Errorf("parse questions file %q: %w", qf.QuestionsFile, err)
+		}
+		for _, e := range loaded.Entries {
+			qs.Set(e.Key, e.Value)
+		}
+	}
+
+	for _, spec := range qf.Noul {
+		id, body, err := splitIDSpec(spec)
+		if err != nil {
+			return nil, fmt.Errorf("--noul %q: %w", spec, err)
+		}
+		qs.Set(id, wire.Question{
+			Type:         "noul",
+			Instructions: body,
+		})
+	}
+
+	for _, spec := range qf.Choice {
+		id, instr, list, err := splitOptionsSpec(spec)
+		if err != nil {
+			return nil, fmt.Errorf("--choice %q: %w", spec, err)
+		}
+		crit := wire.NewOrderedMap[any]()
+		for _, opt := range list {
+			crit.Set(opt, nil)
+		}
+		qs.Set(id, wire.Question{
+			Type:           "choice",
+			Instructions:   instr,
+			ChoiceCriteria: crit,
+		})
+	}
+
+	for _, spec := range qf.Score {
+		id, instr, list, err := splitOptionsSpec(spec)
+		if err != nil {
+			return nil, fmt.Errorf("--score %q: %w", spec, err)
+		}
+		qs.Set(id, wire.Question{
+			Type:          "score",
+			Instructions:  instr,
+			ScoreCriteria: list,
+		})
+	}
+
+	return qs, nil
+}
+
+func splitIDSpec(spec string) (string, string, error) {
+	id, body, ok := strings.Cut(spec, "=")
+	id = strings.TrimSpace(id)
+	body = strings.TrimSpace(body)
+	if !ok || id == "" || body == "" {
+		return "", "", errors.New("expected format id=value")
+	}
+	return id, body, nil
+}
+
+func splitOptionsSpec(spec string) (string, string, []string, error) {
+	id, rest, err := splitIDSpec(spec)
+	if err != nil {
+		return "", "", nil, err
+	}
+	instr := id
+	rawOpts := rest
+	if left, right, ok := strings.Cut(rest, "|"); ok {
+		instr = strings.TrimSpace(left)
+		rawOpts = strings.TrimSpace(right)
+		if instr == "" {
+			instr = id
+		}
+	}
+	parts := strings.Split(rawOpts, ",")
+	opts := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			opts = append(opts, p)
+		}
+	}
+	if len(opts) < 2 {
+		return "", "", nil, errors.New("expected at least two comma-separated criteria values")
+	}
+	return id, instr, opts, nil
+}
+
+func formatAnswerSummary(a decide.EnrichedAnswer) string {
+	switch a.Type {
+	case "noul":
+		if a.Noul == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%t (p=%.3f)", *a.Noul >= 0.5, *a.Noul)
+	case "choice":
+		return a.Choice
+	case "score":
+		if a.Score == nil {
+			return "-"
+		}
+		if a.Choice != "" {
+			return fmt.Sprintf("%s (%.3f)", a.Choice, *a.Score)
+		}
+		return fmt.Sprintf("%.3f", *a.Score)
+	case "span":
+		return fmt.Sprintf("%d spans", len(a.Spans))
+	default:
+		return "-"
+	}
+}

@@ -1,0 +1,158 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCLIVersion(t *testing.T) {
+	cmd := NewRootCmd()
+	var out, errBuf bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errBuf)
+	cmd.SetArgs([]string{"version"})
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("version failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "commit ") {
+		t.Fatalf("unexpected version output: %q", out.String())
+	}
+}
+
+func TestCLIAskCompareRerankModelsDoctor(t *testing.T) {
+	dir := t.TempDir()
+	const apiKey = "cli-secret-token-999"
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"clef-flash","caps":{"decision":true}}]}`))
+		case r.Method == "POST" && r.URL.Path == "/v1/rerank":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"message":"not found"}}`))
+		case r.Method == "POST" && r.URL.Path == "/v1/systemone":
+			var req struct {
+				State     any             `json:"state"`
+				Questions json.RawMessage `json:"questions"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			var qs map[string]struct {
+				Type string `json:"type"`
+			}
+			_ = json.Unmarshal(req.Questions, &qs)
+
+			stateBytes, _ := json.Marshal(req.State)
+			stateStr := string(stateBytes)
+
+			ans := make(map[string]any, len(qs))
+			for id, q := range qs {
+				switch q.Type {
+				case "choice":
+					pick := "pass"
+					probs := map[string]float64{"pass": 0.90, "fail": 0.10}
+					conf := 0.90
+					if strings.Contains(stateStr, "broken") {
+						pick = "fail"
+						probs = map[string]float64{"pass": 0.15, "fail": 0.85}
+						conf = 0.85
+					}
+					ans[id] = map[string]any{"type": "choice", "choice": pick, "confidence": conf, "probabilities": probs}
+				default:
+					prob := 0.52
+					if strings.Contains(stateStr, "safe") {
+						prob = 0.92
+					} else if id == "d1" {
+						prob = 0.91
+					} else if id == "d0" {
+						prob = 0.21
+					}
+					ans[id] = map[string]any{"type": "noul", "noul": prob}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":   "clef-flash",
+				"answers": ans,
+				"usage":   map[string]int64{"input_tokens": 8, "output_tokens": 3},
+			})
+		}
+	}))
+	defer upstream.Close()
+
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfgBody := "base_url = \"" + upstream.URL + "\"\n" +
+		"api_key = \"" + apiKey + "\"\n" +
+		"wire = \"systemone\"\n" +
+		"min_confidence = 0.70\n" +
+		"media_roots = [\"" + dir + "\"]\n" +
+		"[tiers.fast]\nmodel = \"clef-flash\"\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
+		t.Fatalf("WriteFile config: %v", err)
+	}
+
+	run := func(args ...string) (string, error) {
+		cmd := NewRootCmd()
+		var out, errBuf bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs(append([]string{"--config", cfgPath}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	// 1. doctor --json succeeds and never leaks apiKey.
+	docOut, err := run("doctor", "--json")
+	if err != nil {
+		t.Fatalf("doctor failed: %v\n%s", err, docOut)
+	}
+	if strings.Contains(docOut, apiKey) {
+		t.Fatalf("doctor leaked API key: %s", docOut)
+	}
+
+	// 2. models --json lists tier and upstream model.
+	modOut, err := run("models", "--json")
+	if err != nil || !strings.Contains(modOut, `"clef-flash"`) {
+		t.Fatalf("models failed: err=%v out=%s", err, modOut)
+	}
+
+	// 3. ask uncertain exits with ExitError code 2 when --fail-uncertain is set.
+	askOut, err := run("ask", "--state", "ambiguous input", "--noul", "ok=Is it clearly safe?", "--fail-uncertain", "--json")
+	var exitErr *ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 2 {
+		t.Fatalf("expected ExitError(2), got err=%v out=%s", err, askOut)
+	}
+
+	// 4. ask confident succeeds cleanly with table output.
+	okOut, err := run("ask", "--state", "safe build", "--noul", "ok=Is it safe?", "--fail-uncertain")
+	if err != nil || !strings.Contains(okOut, "false") {
+		t.Fatalf("ask confident failed: err=%v out=%s", err, okOut)
+	}
+
+	// 5. compare detects flip.
+	cmpOut, err := run("compare", "--base-state", `{"mode":"good"}`,
+		"--scenario", `a={"patch":{"mode":"good"}}`,
+		"--scenario", `b={"patch":{"mode":"broken"}}`,
+		"--choice", "verdict=Outcome|pass,fail",
+		"--json")
+	if err != nil || !strings.Contains(cmpOut, `"flipped": true`) {
+		t.Fatalf("compare failed: err=%v out=%s", err, cmpOut)
+	}
+
+	// 6. rerank falls back cleanly with --docs-file.
+	docsFile := filepath.Join(dir, "docs.txt")
+	if err := os.WriteFile(docsFile, []byte("first doc\nsecond doc\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile docs: %v", err)
+	}
+	rrOut, err := run("rerank", "--query", "incident", "--docs-file", docsFile, "--return-documents", "--json")
+	if err != nil || !strings.Contains(rrOut, `"second doc"`) {
+		t.Fatalf("rerank failed: err=%v out=%s", err, rrOut)
+	}
+}

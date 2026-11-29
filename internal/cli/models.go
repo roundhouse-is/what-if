@@ -1,0 +1,60 @@
+package cli
+
+import (
+	"fmt"
+
+	"github.com/spf13/cobra"
+)
+
+func newModelsCmd(flags *PersistentFlags) *cobra.Command {
+	var jsonOut bool
+	var noUpstream bool
+
+	cmd := &cobra.Command{
+		Use:   "models",
+		Short: "Show configured tiers and live upstream models",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			svc, err := loadService(flags)
+			if err != nil {
+				return err
+			}
+			res, err := svc.ListDeciders(cmd.Context(), !noUpstream)
+			if err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+
+			out := cmd.OutOrStdout()
+			tw := newTabWriter(out)
+			fmt.Fprintln(tw, "TIER\tMODEL\tWIRE\tMIN_CONFIDENCE")
+			for _, t := range res.Tiers {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%.2f\n", t.Name, t.Model, t.Wire, t.MinConfidence)
+			}
+			_ = tw.Flush()
+
+			if res.UpstreamOK && len(res.Models) > 0 {
+				fmt.Fprintln(out, "\nUPSTREAM DECISION MODELS:")
+				mw := newTabWriter(out)
+				fmt.Fprintln(mw, "ID\tOWNED_BY\tMODALITIES")
+				for _, m := range res.Models {
+					mods := "-"
+					if len(m.Modalities) > 0 {
+						mods = fmt.Sprintf("%v", m.Modalities)
+					}
+					fmt.Fprintf(mw, "%s\t%s\t%s\n", m.ID, m.OwnedBy, mods)
+				}
+				_ = mw.Flush()
+			} else if res.Note != "" {
+				fmt.Fprintf(out, "\nnote: %s\n", res.Note)
+			}
+			return nil
+		},
+	}
+
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "Emit JSON output")
+	cmd.Flags().BoolVar(&noUpstream, "no-upstream", false, "Skip upstream model catalog query")
+	return cmd
+}
