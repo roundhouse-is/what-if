@@ -71,13 +71,13 @@ podman run --rm -p 8790:8790 \
   -e WHAT_IF_API_KEY="$RH_KEY" \
   -e WHAT_IF_SERVER_TOKEN="$MCP_GATEWAY_TOKEN" \
   -v "$PWD:/work:ro" -e WHAT_IF_MEDIA_ROOTS=/work \
-  ghcr.io/abn/what-if:latest
+  ghcr.io/roundhouse-is/what-if:latest
 
 # Omni runtime (Alpine + ffmpeg for non-WAV audio normalization)
 podman run --rm -p 8790:8790 \
   -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
   -e WHAT_IF_API_KEY="$RH_KEY" \
-  ghcr.io/abn/what-if:omni
+  ghcr.io/roundhouse-is/what-if:omni
 ```
 
 ## Run from the CLI

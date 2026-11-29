@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/abn/what-if-mcp/internal/config"
+	"github.com/roundhouse-is/what-if/internal/config"
 )
 
 const rerankChunkSize = 64

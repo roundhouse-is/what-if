@@ -12,8 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/abn/what-if-mcp/internal/config"
-	"github.com/abn/what-if-mcp/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/internal/decide"
 )
 
 // DoctorCheck reports the status of one runtime dependency or setting.

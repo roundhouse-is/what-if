@@ -43,7 +43,7 @@
       <a href="#tools">Tools</a>
       <a class="nav-wide" href="#flow">How it works</a>
       <a href="/docs/">Docs</a>
-      <a class="nav-mid" href="https://github.com/abn/what-if-mcp">GitHub</a>
+      <a class="nav-mid" href="https://github.com/roundhouse-is/what-if">GitHub</a>
     </nav>
     <button class="theme-toggle" type="button" aria-label="Switch colour theme" data-theme-toggle>
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg>
@@ -243,7 +243,7 @@
       <button type="button" role="tab" id="t-cfg" aria-controls="p-cfg" aria-selected="false" tabindex="-1">config.toml</button>
     </div>
     <div class="code-panel" role="tabpanel" id="p-mcp" aria-labelledby="t-mcp">
-<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>go install github.com/abn/what-if-mcp/cmd/what-if@latest</code><button type="button" class="copy" data-copy="go install github.com/abn/what-if-mcp/cmd/what-if@latest">Copy</button></div>
+<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>go install github.com/roundhouse-is/what-if/cmd/what-if@latest</code><button type="button" class="copy" data-copy="go install github.com/roundhouse-is/what-if/cmd/what-if@latest">Copy</button></div>
 <pre tabindex="0" aria-label="MCP client configuration"><code>{
   <span class="c-k">"mcpServers"</span>: {
     <span class="c-k">"what-if"</span>: {
@@ -260,7 +260,7 @@
 }</code></pre>
     </div>
     <div class="code-panel" role="tabpanel" id="p-cli" aria-labelledby="t-cli">
-<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>go install github.com/abn/what-if-mcp/cmd/what-if@latest</code><button type="button" class="copy" data-copy="go install github.com/abn/what-if-mcp/cmd/what-if@latest">Copy</button></div>
+<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>go install github.com/roundhouse-is/what-if/cmd/what-if@latest</code><button type="button" class="copy" data-copy="go install github.com/roundhouse-is/what-if/cmd/what-if@latest">Copy</button></div>
 <pre tabindex="0" aria-label="CLI example"><code>what-if ask \
   --state @release-notes.json \
   --media screenshots/diff.png \
@@ -272,13 +272,13 @@
 <span class="c-c"># exit 2: at least one answer uncertain</span></code></pre>
     </div>
     <div class="code-panel" role="tabpanel" id="p-ctr" aria-labelledby="t-ctr">
-<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>podman pull ghcr.io/abn/what-if:latest</code><button type="button" class="copy" data-copy="podman pull ghcr.io/abn/what-if:latest">Copy</button></div>
+<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>podman pull ghcr.io/roundhouse-is/what-if:latest</code><button type="button" class="copy" data-copy="podman pull ghcr.io/roundhouse-is/what-if:latest">Copy</button></div>
 <pre tabindex="0" aria-label="Container example"><code>podman run --rm -p 8790:8790 \
   -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
   -e WHAT_IF_API_KEY=<span class="c-s">"$RH_KEY"</span> \
   -e WHAT_IF_SERVER_TOKEN=<span class="c-s">"$MCP_GATEWAY_TOKEN"</span> \
   -v <span class="c-s">"$PWD:/work:ro"</span> -e WHAT_IF_MEDIA_ROOTS=/work \
-  ghcr.io/abn/what-if:latest
+  ghcr.io/roundhouse-is/what-if:latest
 
 <span class="c-c"># MCP over Streamable HTTP at http://127.0.0.1:8790/_/mcp</span></code></pre>
     </div>
@@ -303,7 +303,7 @@ model          = <span class="c-s">"clef-omni"</span>
 min_confidence = 0.70</code></pre>
     </div>
   </div>
-  <p class="small muted code-foot">Prebuilt for Linux and macOS on <a href="https://github.com/abn/what-if-mcp/releases">GitHub Releases</a>. The container runs as non-root; the Alpine variant adds <code>ffmpeg</code>.</p>
+  <p class="small muted code-foot">Prebuilt for Linux and macOS on <a href="https://github.com/roundhouse-is/what-if/releases">GitHub Releases</a>. The container runs as non-root; the Alpine variant adds <code>ffmpeg</code>.</p>
 </section>
 
 <section id="fit" class="band wrap split" aria-labelledby="h-fit">
@@ -332,7 +332,7 @@ min_confidence = 0.70</code></pre>
   <div class="end-cta">
     <div class="cta-row">
       <a class="btn btn-primary" href="/docs/usage/quickstart.html">Start in five minutes</a>
-      <a class="btn" href="https://github.com/abn/what-if-mcp">Source on GitHub</a>
+      <a class="btn" href="https://github.com/roundhouse-is/what-if">Source on GitHub</a>
     </div>
     <p class="note">Need an endpoint? <a href="https://roundhouse.is">Roundhouse</a> serves models from the machines you own.</p>
   </div>
@@ -348,7 +348,7 @@ min_confidence = 0.70</code></pre>
       <a href="/docs/reference/mcp-tools.html">MCP tools</a>
       <a href="/docs/reference/cli.html">CLI</a>
       <a href="/docs/reference/configuration.html">Configuration</a>
-      <a href="https://github.com/abn/what-if-mcp">GitHub</a>
+      <a href="https://github.com/roundhouse-is/what-if">GitHub</a>
     </nav>
   </div>
 </footer>

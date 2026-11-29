@@ -18,10 +18,10 @@ import (
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/abn/what-if-mcp/internal/auth"
-	"github.com/abn/what-if-mcp/internal/config"
-	"github.com/abn/what-if-mcp/internal/decide"
-	"github.com/abn/what-if-mcp/internal/version"
+	"github.com/roundhouse-is/what-if/internal/auth"
+	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/version"
 )
 
 // NewHTTPHandler constructs the HTTP router exposing /healthz, optional RFC 9728 metadata, and /_/mcp.

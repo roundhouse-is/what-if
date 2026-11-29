@@ -15,7 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/abn/what-if-mcp/skills"
+	"github.com/roundhouse-is/what-if/skills"
 )
 
 const (

@@ -18,8 +18,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/abn/what-if-mcp/internal/config"
-	"github.com/abn/what-if-mcp/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/internal/decide"
 )
 
 func TestMCPInMemoryEndToEnd(t *testing.T) {

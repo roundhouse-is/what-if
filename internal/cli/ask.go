@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/abn/what-if-mcp/internal/decide"
-	"github.com/abn/what-if-mcp/internal/media"
+	"github.com/roundhouse-is/what-if/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/media"
 )
 
 func newAskCmd(flags *PersistentFlags) *cobra.Command {

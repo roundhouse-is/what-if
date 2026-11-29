@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for contributing to `what-if-mcp`.
+Thank you for contributing to `what-if`.
 
 ## Development workflow
 

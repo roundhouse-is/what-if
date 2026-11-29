@@ -6,7 +6,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/abn/what-if-mcp/internal/cli"
+	"github.com/roundhouse-is/what-if/internal/cli"
 )
 
 func main() {

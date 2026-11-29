@@ -18,7 +18,7 @@ import (
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
-	"github.com/abn/what-if-mcp/internal/config"
+	"github.com/roundhouse-is/what-if/internal/config"
 )
 
 const (

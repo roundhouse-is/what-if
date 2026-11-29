@@ -1,6 +1,6 @@
 ---
 name: what-if
-description: Evaluate calibrated yes/no, choice, scale, counterfactual, and rerank decisions via what-if-mcp over structured state and local media.
+description: Evaluate calibrated yes/no, choice, scale, counterfactual, and rerank decisions via what-if over structured state and local media.
 ---
 
 # what-if Agent Skill

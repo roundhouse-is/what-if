@@ -3,7 +3,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/abn/what-if-mcp/internal/mcpserver"
+	"github.com/roundhouse-is/what-if/internal/mcpserver"
 )
 
 func newMCPCmd(flags *PersistentFlags) *cobra.Command {

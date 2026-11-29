@@ -60,7 +60,7 @@ List configured semantic tiers (`fast`, `accurate`, `omni`) and, unless `lock_ti
 
 ## Bundled skill (Skills over MCP)
 
-`what-if` implements the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640) with `directoryRead: true`, embedding [the `what-if` Agent Skill](https://github.com/abn/what-if-mcp/tree/main/skills/what-if/SKILL.md) directly inside the binary:
+`what-if` implements the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640) with `directoryRead: true`, embedding [the `what-if` Agent Skill](https://github.com/roundhouse-is/what-if/tree/main/skills/what-if/SKILL.md) directly inside the binary:
 
 | Method | Request Params | Response / Contract |
 |---|---|---|

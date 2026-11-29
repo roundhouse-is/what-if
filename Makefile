@@ -2,7 +2,7 @@
 
 .PHONY: build clean check check/race docs/check docs/render fmt fmt/check help image image/omni lint site/brand site/build site/clean site/serve test test/oauth test/race tidy/check vet
 
-MODULE     := github.com/abn/what-if-mcp
+MODULE     := github.com/roundhouse-is/what-if
 VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT     := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE       := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -146,7 +146,7 @@ docs/render: docs/check ## Render OKF docs with site/theme into site/build/docs
 		$(OKF_IMAGE) render --content /content --out /out --theme /theme \
 		--base /docs/ --brand "what-if" --brand-sub docs --title "what-if docs" \
 		--sections "usage:Using what-if,architecture:Architecture,reference:Reference,adr:Decisions,contribution:Contribution" \
-		--nav-links "Website=https://what-if.agync.dev/,GitHub=https://github.com/abn/what-if-mcp,Roundhouse=https://roundhouse.is"
+		--nav-links "Website=https://what-if.agync.dev/,GitHub=https://github.com/roundhouse-is/what-if,Roundhouse=https://roundhouse.is"
 
 site/build: docs/render ## Assemble landing page and docs into site/dist
 	rm -rf site/dist

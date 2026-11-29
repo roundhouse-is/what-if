@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/abn/what-if-mcp/internal/config"
-	"github.com/abn/what-if-mcp/internal/wire"
+	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
 const (

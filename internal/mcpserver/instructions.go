@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/abn/what-if-mcp/internal/config"
+	"github.com/roundhouse-is/what-if/internal/config"
 )
 
 // ServerInstructions builds concise MCP initialization guidance tailored to cfg.

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/abn/what-if-mcp/internal/media"
+	"github.com/roundhouse-is/what-if/internal/media"
 )
 
 // NoulCriteria describes optional true/false boundary definitions for a noul question.

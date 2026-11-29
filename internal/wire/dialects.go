@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/abn/what-if-mcp/internal/config"
+	"github.com/roundhouse-is/what-if/internal/config"
 )
 
 func (c *Client) sendOpenRouter(ctx context.Context, target config.ResolvedTarget, ask Ask) (Reply, error) {

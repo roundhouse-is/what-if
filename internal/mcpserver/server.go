@@ -10,11 +10,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/abn/what-if-mcp/internal/config"
-	"github.com/abn/what-if-mcp/internal/decide"
-	"github.com/abn/what-if-mcp/internal/media"
-	"github.com/abn/what-if-mcp/internal/version"
-	"github.com/abn/what-if-mcp/internal/wire"
+	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/media"
+	"github.com/roundhouse-is/what-if/internal/version"
+	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
 const maxRerankDocuments = 256

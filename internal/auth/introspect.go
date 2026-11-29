@@ -15,7 +15,7 @@ import (
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 
-	"github.com/abn/what-if-mcp/internal/config"
+	"github.com/roundhouse-is/what-if/internal/config"
 )
 
 const maxIntrospectionCacheEntries = 1024

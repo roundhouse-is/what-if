@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/abn/what-if-mcp/internal/config"
-	"github.com/abn/what-if-mcp/internal/media"
+	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/internal/media"
 )
 
 func floatPtr(v float64) *float64 { return &v }

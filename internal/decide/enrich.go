@@ -4,7 +4,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/abn/what-if-mcp/internal/wire"
+	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
 // EnrichedAnswer augments a wire Answer with margin, derived confidence, and abstention flags.

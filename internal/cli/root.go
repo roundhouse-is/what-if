@@ -12,9 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/abn/what-if-mcp/internal/config"
-	"github.com/abn/what-if-mcp/internal/decide"
-	"github.com/abn/what-if-mcp/internal/wire"
+	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
 // ExitError pairs an error with an explicit process exit code (e.g. 2 for uncertain).

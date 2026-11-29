@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/abn/what-if-mcp/internal/version"
+	"github.com/roundhouse-is/what-if/internal/version"
 )
 
 func newVersionCmd() *cobra.Command {

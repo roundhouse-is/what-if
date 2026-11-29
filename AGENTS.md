@@ -1,4 +1,4 @@
-# what-if-mcp
+# what-if
 
 Single static Go binary (`what-if`) exposing an omni-modal Model Context Protocol (MCP) server and developer CLI over standard System One (`POST /v1/systemone`), OpenAI Decisions (`POST /v1/decisions`), and rerank (`POST /v1/rerank`) endpoints, with zero-header first-class support for Roundhouse.
 
