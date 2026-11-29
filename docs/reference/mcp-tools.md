@@ -8,6 +8,8 @@ tags: [reference, mcp, schema, tools]
 
 # MCP tools reference
 
+All structured map and array arguments (`questions`, `items`, `scenarios`, `media`, `documents`) should be passed as native JSON objects or arrays. For compatibility with MCP clients that serialize dynamic objects as strings, valid JSON-encoded string equivalents are accepted as well.
+
 ## `decide`
 
 Evaluate one `state` (with optional `media` file paths) or a batch map of `items` against 1 to 400 typed questions in a single pass.

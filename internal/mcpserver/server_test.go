@@ -20,6 +20,7 @@ import (
 
 	"github.com/roundhouse-is/what-if/internal/config"
 	"github.com/roundhouse-is/what-if/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
 func TestMCPInMemoryEndToEnd(t *testing.T) {
@@ -465,4 +466,207 @@ func mustDecodeToolJSON(t *testing.T, res *mcp.CallToolResult, out any) {
 func toJSONString(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+func TestMCPStringifiedContainers(t *testing.T) {
+	dir := t.TempDir()
+	pngPath := writeSamplePNG(t, dir, "sample.png")
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/rerank":
+			var rr struct {
+				Model     string   `json:"model"`
+				Query     string   `json:"query"`
+				Documents []string `json:"documents"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&rr)
+			if len(rr.Documents) != 2 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": rr.Model,
+				"results": []map[string]any{
+					{"index": 1, "relevance_score": 0.92},
+					{"index": 0, "relevance_score": 0.14},
+				},
+				"usage": map[string]int64{"total_tokens": 12},
+			})
+		case r.Method == "POST" && r.URL.Path == "/v1/systemone":
+			var req struct {
+				Model     string          `json:"model"`
+				Questions json.RawMessage `json:"questions"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			var qs wire.OrderedMap[struct {
+				Type string `json:"type"`
+			}]
+			_ = json.Unmarshal(req.Questions, &qs)
+			answers := wire.NewOrderedMap[any]()
+			for _, entry := range qs.Entries {
+				switch entry.Value.Type {
+				case "choice":
+					answers.Set(entry.Key, map[string]any{
+						"type":          "choice",
+						"choice":        "billing",
+						"confidence":    0.91,
+						"probabilities": map[string]float64{"billing": 0.91, "technical": 0.04, "account": 0.03, "other": 0.02},
+					})
+				default:
+					answers.Set(entry.Key, map[string]any{
+						"type":       "noul",
+						"noul":       0.93,
+						"confidence": 0.86,
+					})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":   req.Model,
+				"answers": answers,
+				"usage":   map[string]int64{"input_tokens": 20, "output_tokens": 0},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	cfg := config.Config{
+		BaseURL:       upstream.URL,
+		Wire:          "systemone",
+		MinConfidence: 0.60,
+		MediaRoots:    []string{dir},
+		MaxMediaBytes: 1 << 20,
+		MaxMediaCount: 4,
+		MaxItems:      16,
+		MaxParallel:   4,
+		Timeout:       config.Duration{Duration: 5 * time.Second},
+		FFmpegTimeout: config.Duration{Duration: 5 * time.Second},
+		Tiers: map[string]config.TierConfig{
+			"fast":     {Model: "clef-flash"},
+			"accurate": {Model: "clef-27b"},
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ct, st := mcp.NewInMemoryTransports()
+	srv := New(decide.NewService(cfg))
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		_ = srv.Run(ctx, st)
+	}()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "string-compat-test", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client.Connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	// 1. decide accepts valid JSON-encoded strings for questions and media while preserving key order.
+	validQuestionsStr := `{
+		"urgent": {
+			"type": "noul",
+			"instructions": "Is this support ticket urgent (needs same-day human handling)?",
+			"criteria": {
+				"true": "Requires immediate/same-day human intervention: financial loss, security, or blocked customer",
+				"false": "Can be handled in normal queue order without immediate escalation"
+			}
+		},
+		"category": {
+			"type": "choice",
+			"instructions": "What is the ticket about?",
+			"criteria": {
+				"billing": "Payments, charges, invoices, refunds",
+				"technical": "Product or system malfunction",
+				"account": "Login, access, account settings",
+				"other": "None of the above or too vague to tell"
+			}
+		}
+	}`
+	decideRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"state":          map[string]any{"ticket_text": "card charged twice"},
+			"media":          toJSONString([]string{pngPath}),
+			"questions":      validQuestionsStr,
+			"model":          "accurate",
+			"min_confidence": 0.6,
+		},
+	})
+	if err != nil || decideRes.IsError {
+		t.Fatalf("decide with stringified containers failed: err=%v text=%s", err, toolText(decideRes))
+	}
+	var out decide.DecideResult
+	mustDecodeToolJSON(t, decideRes, &out)
+	if out.Model != "clef-27b" || len(out.Answers.Entries) != 2 ||
+		out.Answers.Entries[0].Key != "urgent" || out.Answers.Entries[1].Key != "category" {
+		t.Fatalf("unexpected decide output or key ordering: %+v", out)
+	}
+
+	// 2. Malformed/truncated JSON object string (missing closing '}') gives an actionable error.
+	badQuestionsStr := `{"urgent": {"type": "noul", "instructions": "Urgent?"}, "category": {"type": "choice", "instructions": "Topic?", "criteria": {"billing": "Charges", "other": "Other"}}`
+	malRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"state":     "card charged twice",
+			"questions": badQuestionsStr,
+		},
+	})
+	if err != nil {
+		t.Fatalf("transport error on malformed stringified questions: %v", err)
+	}
+	if !malRes.IsError || !strings.Contains(toolText(malRes), "malformed JSON object string") ||
+		!strings.Contains(toolText(malRes), "pass a native JSON object") {
+		t.Fatalf("unexpected malformed questions result: isError=%v text=%q", malRes.IsError, toolText(malRes))
+	}
+
+	// 3. Plain non-JSON string clarifies native JSON object expectation.
+	plainRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"state":     "card charged twice",
+			"questions": "is it urgent?",
+		},
+	})
+	if err != nil {
+		t.Fatalf("transport error on plain string questions: %v", err)
+	}
+	if !plainRes.IsError || !strings.Contains(toolText(plainRes), "expected JSON object (got string; pass a native JSON object)") {
+		t.Fatalf("unexpected plain string questions result: isError=%v text=%q", plainRes.IsError, toolText(plainRes))
+	}
+
+	// 4. what_if accepts JSON-encoded strings for scenarios and questions.
+	whatIfRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "what_if",
+		Arguments: map[string]any{
+			"base_state": `{"ticket":"double charge"}`,
+			"scenarios":  `{"a":{"patch":{"reply":"Wait"}},"b":{"patch":{"reply":"Refund now"}}}`,
+			"questions":  `{"urgent":{"type":"noul","instructions":"Urgent?"}}`,
+		},
+	})
+	if err != nil || whatIfRes.IsError {
+		t.Fatalf("what_if with stringified args failed: err=%v text=%s", err, toolText(whatIfRes))
+	}
+
+	// 5. rerank accepts JSON-encoded string array for documents.
+	rerankRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "rerank",
+		Arguments: map[string]any{
+			"query":     "double charge",
+			"documents": `["password reset", "duplicate billing refund"]`,
+		},
+	})
+	if err != nil || rerankRes.IsError {
+		t.Fatalf("rerank with stringified documents failed: err=%v text=%s", err, toolText(rerankRes))
+	}
+
+	cancel()
+	_ = session.Close()
+	<-serverDone
 }

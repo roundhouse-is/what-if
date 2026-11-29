@@ -1,5 +1,6 @@
 # November 2026
 
+* **Fix**: [Accept JSON-encoded map and array arguments in MCP tools](29-accept-stringified-mcp-containers.md) - Unwrapped valid JSON-stringified map and array arguments (`questions`, `items`, `scenarios`, `media`, `documents`) in MCP handlers, improved malformed-string diagnostics, and clarified schema descriptions.
 * **Docs**: [Tighten bundled skill and server instructions media guidance](29-refine-bundled-skill-and-instructions.md) - Updated `skills/what-if/SKILL.md`, `ServerInstructions`, and `decide` tool description for out-of-band media modes, unprovided path discipline, and question/batch rules.
 * **Feature**: [Add environment variable overrides for media and batch limits](29-add-limit-env-vars.md) - Wired `WHAT_IF_MAX_MEDIA_BYTES`, `WHAT_IF_MAX_MEDIA_COUNT`, `WHAT_IF_MAX_ITEMS`, and `WHAT_IF_MAX_PARALLEL` into `internal/config` with `> 0` validation and tests.
 * **Chore**: [Add pre-commit hooks and container-backed golangci-lint](29-add-pre-commit-and-lint.md) - Fixed `staticcheck` `QF1001` in `internal/media/store.go`, added container-backed `make lint` / `make lint/fix` and `make hooks/*`, and configured `.pre-commit-config.yaml`.

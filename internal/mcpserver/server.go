@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -105,17 +106,17 @@ func handleDecide(svc *decide.Service) mcp.ToolHandler {
 			}
 		}
 		if v, ok := raw["media"]; ok {
-			if err := json.Unmarshal(v, &dr.Media); err != nil {
+			if err := unmarshalUnwrappedContainer(v, '[', &dr.Media); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid media: %w", err)), nil
 			}
 		}
 		if v, ok := raw["items"]; ok {
-			if err := json.Unmarshal(v, &dr.Items); err != nil {
+			if err := unmarshalUnwrappedContainer(v, '{', &dr.Items); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid items: %w", err)), nil
 			}
 		}
 		if v, ok := raw["questions"]; ok {
-			if err := json.Unmarshal(v, &dr.Questions); err != nil {
+			if err := unmarshalUnwrappedContainer(v, '{', &dr.Questions); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid questions: %w", err)), nil
 			}
 		}
@@ -165,12 +166,12 @@ func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
 			}
 		}
 		if v, ok := raw["scenarios"]; ok {
-			if err := json.Unmarshal(v, &wr.Scenarios); err != nil {
+			if err := unmarshalUnwrappedContainer(v, '{', &wr.Scenarios); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid scenarios: %w", err)), nil
 			}
 		}
 		if v, ok := raw["questions"]; ok {
-			if err := json.Unmarshal(v, &wr.Questions); err != nil {
+			if err := unmarshalUnwrappedContainer(v, '{', &wr.Questions); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid questions: %w", err)), nil
 			}
 		}
@@ -193,14 +194,6 @@ func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
 	}
 }
 
-type rerankArgs struct {
-	Query           string   `json:"query"`
-	Documents       []string `json:"documents"`
-	TopN            *int     `json:"top_n,omitempty"`
-	ReturnDocuments bool     `json:"return_documents,omitempty"`
-	Model           string   `json:"model,omitempty"`
-}
-
 func handleRerank(svc *decide.Service) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		ctx = callContext(ctx, svc.Cfg, req.Extra)
@@ -211,16 +204,43 @@ func handleRerank(svc *decide.Service) mcp.ToolHandler {
 		if err := rejectUnknownKeys(raw, "query", "documents", "top_n", "return_documents", "model"); err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
-		var in rerankArgs
-		if req.Params != nil && len(req.Params.Arguments) > 0 {
-			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
-				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid rerank arguments: %w", err)), nil
+
+		var (
+			query           string
+			documents       []string
+			topN            *int
+			returnDocuments bool
+			model           string
+		)
+		if v, ok := raw["query"]; ok {
+			if err := json.Unmarshal(v, &query); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid query: %w", err)), nil
 			}
 		}
-		if len(in.Documents) > maxRerankDocuments {
-			return toolError(ctx, svc.Cfg, fmt.Errorf("documents count %d exceeds maximum %d", len(in.Documents), maxRerankDocuments)), nil
+		if v, ok := raw["documents"]; ok {
+			if err := unmarshalUnwrappedContainer(v, '[', &documents); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid documents: %w", err)), nil
+			}
 		}
-		res, err := svc.Rerank(ctx, in.Query, in.Documents, in.TopN, in.ReturnDocuments, in.Model)
+		if v, ok := raw["top_n"]; ok {
+			if err := json.Unmarshal(v, &topN); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid top_n: %w", err)), nil
+			}
+		}
+		if v, ok := raw["return_documents"]; ok {
+			if err := json.Unmarshal(v, &returnDocuments); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid return_documents: %w", err)), nil
+			}
+		}
+		if v, ok := raw["model"]; ok {
+			if err := json.Unmarshal(v, &model); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid model: %w", err)), nil
+			}
+		}
+		if len(documents) > maxRerankDocuments {
+			return toolError(ctx, svc.Cfg, fmt.Errorf("documents count %d exceeds maximum %d", len(documents), maxRerankDocuments)), nil
+		}
+		res, err := svc.Rerank(ctx, query, documents, topN, returnDocuments, model)
 		if err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
@@ -292,6 +312,37 @@ func rejectUnknownKeys(raw map[string]json.RawMessage, allowed ...string) error 
 		}
 	}
 	return nil
+}
+
+func unwrapJSONContainer(raw json.RawMessage, wantDelim byte) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return raw, nil
+	}
+	var encoded string
+	if err := json.Unmarshal(trimmed, &encoded); err != nil {
+		return nil, err
+	}
+	inner := bytes.TrimSpace([]byte(encoded))
+	wantName := "object"
+	if wantDelim == '[' {
+		wantName = "array"
+	}
+	if len(inner) == 0 || inner[0] != wantDelim {
+		return nil, fmt.Errorf("expected JSON %s (got string; pass a native JSON %s)", wantName, wantName)
+	}
+	if !json.Valid(inner) {
+		return nil, fmt.Errorf("malformed JSON %s string (check matching braces/quotes, or pass a native JSON %s)", wantName, wantName)
+	}
+	return json.RawMessage(inner), nil
+}
+
+func unmarshalUnwrappedContainer(raw json.RawMessage, wantDelim byte, dst any) error {
+	unwrapped, err := unwrapJSONContainer(raw, wantDelim)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(unwrapped, dst)
 }
 
 func callContext(ctx context.Context, cfg config.Config, extra *mcp.RequestExtra) context.Context {
@@ -392,7 +443,7 @@ func buildWhatIfSchema(cfg config.Config) map[string]any {
 				"type":          "object",
 				"minProperties": decide.MinWhatIfScenarios,
 				"maxProperties": decide.MaxWhatIfScenarios,
-				"description":   "2 to 16 named scenarios; each provides either state or RFC 7396 merge patch over base_state, plus optional media/model.",
+				"description":   "2 to 16 named scenarios as a native JSON object; each provides either state or RFC 7396 merge patch over base_state, plus optional media/model.",
 				"additionalProperties": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
@@ -431,7 +482,7 @@ func buildRerankSchema(cfg config.Config) map[string]any {
 				"type":        "array",
 				"minItems":    1,
 				"maxItems":    maxRerankDocuments,
-				"description": "Candidate document texts (1..256).",
+				"description": "Candidate document texts (1..256) as a JSON array of strings.",
 				"items":       map[string]any{"type": "string"},
 			},
 			"top_n": map[string]any{
@@ -520,7 +571,7 @@ func mediaArraySchema(cfg config.Config) map[string]any {
 func itemsSchema(cfg config.Config) map[string]any {
 	out := map[string]any{
 		"type":        "object",
-		"description": "Optional keyed map of independent records to evaluate concurrently against the shared questions.",
+		"description": "Optional keyed JSON object of independent records to evaluate concurrently against the shared questions (pass as a native JSON object).",
 	}
 	if cfg.MaxItems > 0 {
 		out["maxProperties"] = cfg.MaxItems
@@ -537,7 +588,7 @@ func questionsSchema(cfg config.Config) map[string]any {
 		"type":          "object",
 		"minProperties": 1,
 		"maxProperties": decide.MaxQuestions,
-		"description":   "1 to 400 named decision questions evaluated in one pass.",
+		"description":   `1 to 400 named decision questions evaluated in one pass. Pass as a native JSON object mapping question IDs to {type, instructions, criteria?, min_confidence?}, e.g. {"urgent":{"type":"noul","instructions":"Needs same-day reply?"}} (do not JSON-stringify).`,
 		"additionalProperties": map[string]any{
 			"type":     "object",
 			"required": []string{"type", "instructions"},
