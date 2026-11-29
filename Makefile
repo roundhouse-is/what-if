@@ -108,6 +108,7 @@ site/build: docs/render ## Assemble landing page and docs into site/dist
 	cp site/index.html site/404.html site/_headers site/robots.txt site/sitemap.xml site/dist/
 	cp site/theme/assets/brand-mark.svg site/theme/assets/favicon.svg site/dist/
 	cp -r site/assets site/dist/assets
+	chmod -R a+rX site/dist
 
 site/serve: site/build ## Serve site/dist locally on 127.0.0.1:$(SITE_PORT)
 	python3 -m http.server --directory site/dist --bind 127.0.0.1 $(SITE_PORT)

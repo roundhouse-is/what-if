@@ -1,0 +1,12 @@
+{
+  "name": "what-if",
+  "version": "1.0.0",
+  "description": "what-if Cerulean Steel and Stone/Zinc theme with self-hosted IBM Plex typography layered over okf-wiki.",
+  "assets": {
+    "tokens.css": { "mode": "replace" },
+    "fonts.css": { "mode": "replace" },
+    "fonts/": { "mode": "replace" },
+    "brand-mark.svg": { "mode": "replace" },
+    "favicon.svg": { "mode": "replace" }
+  }
+}

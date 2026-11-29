@@ -1,0 +1,103 @@
+/* Design tokens for the what-if landing site: Cerulean Steel + Stone/Zinc. */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg:            #FAFAF9;
+  --surface:       #FFFFFF;
+  --surface-alt:   #F4F4F2;
+  --ink:           #18181B;
+  --ink-muted:     #52525B;
+  --ink-faint:     #6E6E77;
+  --line:          #E4E4E7;
+  --line-strong:   #C4C4CC;
+
+  --accent:        #0F5FA8;
+  --accent-hover:  #0B4B85;
+  --accent-text:   #0F5FA8;
+  --accent-soft:   #EAF3FC;
+  --on-accent:     #FFFFFF;
+
+  --ok:            #15803D;
+  --ok-soft:       #ECFDF3;
+  --warn:          #9A4708;
+  --warn-soft:     #FFFBEB;
+  --bad:           #B91C1C;
+
+  --code-bg:       #14161A;
+  --code-fg:       #E4E4E7;
+  --code-muted:    #94A3B8;
+  --code-line:     #27272A;
+
+  --font-sans:     "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono:     "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --radius-sm:     2px;
+  --radius-md:     4px;
+  --max-w:         1080px;
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bg:            #111114;
+    --surface:       #18181C;
+    --surface-alt:   #202026;
+    --ink:           #F4F4F5;
+    --ink-muted:     #A1A1AA;
+    --ink-faint:     #85858F;
+    --line:          #27272A;
+    --line-strong:   #3F3F46;
+
+    --accent:        #0F5FA8;
+    --accent-hover:  #1B71BF;
+    --accent-text:   #62B0F6;
+    --accent-soft:   rgba(98, 176, 246, 0.14);
+    --on-accent:     #FFFFFF;
+
+    --ok:            #4ADE80;
+    --ok-soft:       rgba(74, 222, 128, 0.12);
+    --warn:          #FBBF24;
+    --warn-soft:     rgba(251, 191, 36, 0.12);
+    --bad:           #F87171;
+
+    --code-bg:       #0D0D10;
+    --code-fg:       #E4E4E7;
+    --code-muted:    #94A3B8;
+    --code-line:     #27272A;
+  }
+}
+
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --bg:            #111114;
+    --surface:       #18181C;
+    --surface-alt:   #202026;
+    --ink:           #F4F4F5;
+    --ink-muted:     #A1A1AA;
+    --ink-faint:     #85858F;
+    --line:          #27272A;
+    --line-strong:   #3F3F46;
+
+    --accent:        #0F5FA8;
+    --accent-hover:  #1B71BF;
+    --accent-text:   #62B0F6;
+    --accent-soft:   rgba(98, 176, 246, 0.14);
+    --on-accent:     #FFFFFF;
+
+    --ok:            #4ADE80;
+    --ok-soft:       rgba(74, 222, 128, 0.12);
+    --warn:          #FBBF24;
+    --warn-soft:     rgba(251, 191, 36, 0.12);
+    --bad:           #F87171;
+
+    --code-bg:       #0D0D10;
+    --code-fg:       #E4E4E7;
+    --code-muted:    #94A3B8;
+    --code-line:     #27272A;
+  }
+}

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>what-if | Omni-modal decision MCP server and CLI</title>
+  <meta name="description" content="Single static Go binary exposing calibrated omni-modal decision MCP tools and CLI over standard System One, OpenAI Decisions, and Rerank endpoints.">
+  <meta name="theme-color" content="#0F5FA8">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/assets/css/fonts.css">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/site.css">
+  <script src="/assets/js/theme.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/">
+        <svg class="brand-mark" viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
+          <path d="M5 18V7h8M5 13h10" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+          <rect x="14" y="4" width="6" height="6" fill="currentColor"/>
+          <rect x="15" y="11" width="5" height="5" stroke="currentColor" stroke-width="2"/>
+          <rect x="3" y="17" width="4" height="4" fill="currentColor"/>
+        </svg>
+        <span>what-if</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#tools">Tools</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#media">Media</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/abn/what-if-mcp">GitHub</a>
+        <button id="theme-toggle" class="theme-btn" type="button" aria-pressed="false">Theme: Light</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <p class="eyebrow">Go 1.26 static binary | Apache-2.0 | MCP + CLI</p>
+          <h1>Calibrated decisions across text, image, audio, and video.</h1>
+          <p class="lead">
+            <code>what-if</code> turns specialized decision APIs into four crisp MCP tools and a zero-dependency CLI. Batch up to 400 typed questions in one pass over standard System One, OpenAI Decisions, and Rerank endpoints with zero custom request headers.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="/docs/">Read the docs</a>
+            <a class="btn btn-secondary" href="#quickstart">Quickstart</a>
+          </div>
+          <div class="meta-strip">
+            <span>4 MCP tools</span>
+            <span>stdio + Streamable HTTP</span>
+            <span>Scoped local media</span>
+            <span>Semantic tier routing</span>
+          </div>
+        </div>
+
+        <div class="panel" data-tabgroup>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Protocol previews">
+              <button class="tab-btn" type="button" role="tab" aria-selected="true" data-tab="decide">decide</button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="what_if">what_if</button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="cli">cli ask</button>
+            </div>
+            <button class="copy-btn" type="button">Copy</button>
+          </div>
+          <div class="tab-pane" data-panel="decide" data-active="true">
+            <pre class="code-block">{
+  "state": { "pr": 412, "changed": ["auth/jwt.go"] },
+  "media": ["artifacts/voice-review.ogg", "artifacts/trace.png"],
+  "questions": {
+    "safe_to_merge": { "type": "noul", "instructions": "No auth regression?" },
+    "risk": { "type": "choice", "instructions": "Severity", "criteria": { "low": null, "med": null, "high": null } }
+  }
+}</pre>
+            <div class="panel-foot">
+              <span class="badge-ok">model: omni (auto)</span>
+              <span>calibrated: true</span>
+              <span>uncertain: false</span>
+            </div>
+          </div>
+          <div class="tab-pane" data-panel="what_if" data-active="false">
+            <pre class="code-block">{
+  "base_state": { "replicas": 2, "canary_pct": 10 },
+  "scenarios": {
+    "hold": { "patch": { "canary_pct": 10 } },
+    "promote": { "patch": { "replicas": 4, "canary_pct": 50 } }
+  },
+  "questions": {
+    "action": { "type": "choice", "instructions": "Gate decision", "criteria": { "ship": null, "pause": null } }
+  }
+}</pre>
+            <div class="panel-foot">
+              <span class="badge-warn">flipped: true</span>
+              <span>picks: hold=pause, promote=ship</span>
+            </div>
+          </div>
+          <div class="tab-pane" data-panel="cli" data-active="false">
+            <pre class="code-block">what-if ask \
+  --state @release-notes.json \
+  --media screenshots/diff.png \
+  --noul "breaking=Contains breaking API change?" \
+  --choice "tier=Release lane|patch,minor,major" \
+  --fail-uncertain</pre>
+            <div class="panel-foot">
+              <span>exit 0: confident</span>
+              <span class="badge-warn">exit 2: uncertain</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tools" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Four primitives, one standard wire</h2>
+          <p>Agents compose structured checks instead of juggling prompt heuristics or parsing brittle prose outputs.</p>
+        </div>
+        <div class="cards-4">
+          <article class="card">
+            <p class="card-kicker">decide</p>
+            <p>Evaluate one state (plus scoped images, audio, video, or PDFs) or a keyed batch of items across up to 400 noul, choice, score, or span questions in a single pass.</p>
+          </article>
+          <article class="card">
+            <p class="card-kicker">what_if</p>
+            <p>Run 2 to 16 counterfactual scenarios (full state or RFC 7396 merge patch) in bounded parallel and get high-to-low rankings plus choice flip detection.</p>
+          </article>
+          <article class="card">
+            <p class="card-kicker">rerank</p>
+            <p>Score up to 256 documents via POST /v1/rerank, falling back automatically to chunked 64-document System One noul scoring on 404, 405, or 501.</p>
+          </article>
+          <article class="card">
+            <p class="card-kicker">list_deciders</p>
+            <p>Inspect configured fast, accurate, and omni semantic tiers alongside live upstream capability metadata, or lock callers strictly to configured tiers.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Architecture at a glance</h2>
+          <p>Zero custom request headers, out-of-band media containment, and dialect-normalized confidence calibration.</p>
+        </div>
+        <div class="diagram-frame">
+          <svg class="arch-svg" viewBox="0 0 880 180" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Architecture flow from MCP clients and CLI through what-if to upstream decision APIs">
+            <rect class="svg-box" x="12" y="34" width="175" height="112" rx="3"/>
+            <text class="svg-title" x="28" y="64">Callers</text>
+            <text class="svg-sub" x="28" y="88">MCP stdio / Streamable</text>
+            <text class="svg-sub" x="28" y="106">CLI ask / compare / rerank</text>
+            <text class="svg-sub" x="28" y="124">Passes file paths only</text>
+
+            <path class="svg-line-accent" d="M187 90 H242"/>
+            <polygon points="242,90 234,85 234,95" fill="currentColor" class="svg-title"/>
+
+            <rect class="svg-box-accent" x="242" y="20" width="248" height="140" rx="3"/>
+            <text class="svg-title" x="260" y="48">what-if static Go binary</text>
+            <text class="svg-sub" x="260" y="72">1. EvalSymlinks media_roots sandbox</text>
+            <text class="svg-sub" x="260" y="92">2. Magic-byte sniff + 16 kHz ffmpeg</text>
+            <text class="svg-sub" x="260" y="112">3. Tier resolver (fast / accurate / omni)</text>
+            <text class="svg-sub" x="260" y="132">4. Entropy, margin, abstention flag</text>
+
+            <path class="svg-line-accent" d="M490 90 H548"/>
+            <polygon points="548,90 540,85 540,95" fill="currentColor" class="svg-title"/>
+
+            <rect class="svg-box" x="548" y="20" width="320" height="140" rx="3"/>
+            <text class="svg-title" x="566" y="48">Standard Decision Wires</text>
+            <text class="svg-sub" x="566" y="74">POST /v1/systemone (noul, choice, score, span)</text>
+            <text class="svg-sub" x="566" y="96">POST /v1/decisions (OpenAI / OpenRouter)</text>
+            <text class="svg-sub" x="566" y="118">POST /v1/rerank (+ noul fallback)</text>
+            <text class="svg-sub" x="566" y="138">Auth: standard Bearer; reads x-roundhouse-* replies</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <section id="media" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Omni-modal without blowing agent context</h2>
+          <p>Agents reference local file paths. Payloads never enter prompts or logs and are base64-encoded strictly at HTTP egress.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Modality</th>
+                <th>Accepted formats</th>
+                <th>Containment and normalization</th>
+                <th>Auto tier</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Images</td>
+                <td>PNG, JPEG, WebP, GIF</td>
+                <td>Canonical <code>EvalSymlinks</code> check inside <code>media_roots</code> and magic-byte verification</td>
+                <td><code>fast</code></td>
+              </tr>
+              <tr>
+                <td>Audio</td>
+                <td>WAV direct; MP3, FLAC, OGG, M4A via <code>ffmpeg</code></td>
+                <td>Bounded <code>ffmpeg</code> normalization to 16 kHz mono 16-bit PCM WAV</td>
+                <td><code>omni</code></td>
+              </tr>
+              <tr>
+                <td>Video</td>
+                <td>MP4, WebM, Matroska</td>
+                <td>Size-bounded read and direct data-URL egress for omni decision models</td>
+                <td><code>omni</code></td>
+              </tr>
+              <tr>
+                <td>Documents</td>
+                <td>PDF</td>
+                <td>Sniffed against magic bytes and forwarded on <code>files[]</code> / content parts</td>
+                <td><code>fast</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Quickstart</h2>
+          <p>Point at any standard System One or OpenAI Decisions server (including Roundhouse at <code>http://127.0.0.1:7700</code>).</p>
+        </div>
+        <div class="panel" data-tabgroup>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Install and configuration modes">
+              <button class="tab-btn" type="button" role="tab" aria-selected="true" data-tab="mcp">MCP stdio</button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="http">Container HTTP</button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="cli-cfg">config.toml</button>
+            </div>
+            <button class="copy-btn" type="button">Copy</button>
+          </div>
+          <div class="tab-pane" data-panel="mcp" data-active="true">
+            <pre class="code-block">{
+  "mcpServers": {
+    "what-if": {
+      "command": "what-if",
+      "args": ["mcp"],
+      "env": {
+        "WHAT_IF_BASE_URL": "http://127.0.0.1:7700",
+        "WHAT_IF_API_KEY": "${RH_KEY}",
+        "WHAT_IF_MODEL": "clef-flash",
+        "WHAT_IF_MODEL_ACCURATE": "clef-27b",
+        "WHAT_IF_MODEL_OMNI": "clef-omni"
+      }
+    }
+  }
+}</pre>
+          </div>
+          <div class="tab-pane" data-panel="http" data-active="false">
+            <pre class="code-block">podman run --rm -p 8790:8790 \
+  -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
+  -e WHAT_IF_API_KEY="$RH_KEY" \
+  -e WHAT_IF_SERVER_TOKEN="$MCP_GATEWAY_TOKEN" \
+  -v "$PWD:/work:ro" -e WHAT_IF_MEDIA_ROOTS=/work \
+  ghcr.io/abn/what-if:latest</pre>
+          </div>
+          <div class="tab-pane" data-panel="cli-cfg" data-active="false">
+            <pre class="code-block">base_url = "http://127.0.0.1:7700"
+api_key_env = "RH_KEY"
+wire = "auto"
+lock_tiers = false
+media_roots = ["."]
+
+[tiers.fast]
+model = "clef-flash"
+min_confidence = 0.70
+
+[tiers.accurate]
+model = "clef-27b"
+min_confidence = 0.75
+
+[tiers.omni]
+model = "clef-omni"
+min_confidence = 0.70</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span>what-if-mcp | Apache-2.0 License</span>
+      <div class="footer-links">
+        <a href="/docs/">Documentation</a>
+        <a href="https://github.com/abn/what-if-mcp">Source</a>
+        <a href="https://roundhouse.is">Roundhouse</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/assets/js/site.js" defer></script>
+</body>
+</html>
