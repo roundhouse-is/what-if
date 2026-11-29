@@ -6,6 +6,7 @@ coverage.out
 # Site build output
 site/dist/
 site/build/
+site/.toolchain/
 site/node_modules/
 
 # Local scratch & caches (never committed)

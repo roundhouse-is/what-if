@@ -1,12 +1,15 @@
 {
-  // The name must match the Worker in the Cloudflare dashboard.
+  // Cloudflare Workers Builds builds and deploys this Worker from the repository: build command
+  // `make site/build`, deploy command `npx wrangler deploy -c site/wrangler.jsonc`, root directory
+  // the repository root. The name must match the Worker in the Cloudflare dashboard, and the
+  // production domain, what-if.roundhouse.is, is attached there as a custom domain.
   "name": "what-if",
   "compatibility_date": "2026-11-01",
-  // The production domain. The roundhouse.is zone must be in the same account as the Worker,
-  // and the deploy token needs Workers Routes and DNS edit on that zone.
-  "routes": [{ "pattern": "what-if.roundhouse.is", "custom_domain": true }],
-  "workers_dev": false,
+
+  // Pull request builds run `npx wrangler preview`, which refuses to run without this block.
   "previews": {},
+
+  // Static assets only, no Worker script.
   "assets": {
     "directory": "./dist",
     "not_found_handling": "404-page"

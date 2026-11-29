@@ -43,45 +43,15 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           tar -xzf "$RUNNER_TEMP/$okf_tgz" -C "$HOME/.local/bin" okf
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Ensure podman
-        run: |
-          if ! command -v podman >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq podman
-          fi
+      # Cloudflare Workers Builds deploys the site; this job only checks that the build works.
+      # PODMAN=/nonexistent takes the same path as the Cloudflare build image: no container
+      # runtime, so the pinned okf-wiki release is downloaded and verified.
       - name: Build static site and OKF docs
         run: |
           set -euo pipefail
-          make site/build
+          make docs/check
+          make site/build PODMAN=/nonexistent
           test -s site/dist/index.html
           test -s site/dist/404.html
           test -s site/dist/docs/index.html
           test -s site/dist/docs/search-index.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: site-dist
-          path: site/dist/
-
-  deploy:
-    name: deploy to Cloudflare
-    needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: site-dist
-          path: site/dist
-      - name: Deploy static assets with wrangler
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-            echo "CLOUDFLARE_API_TOKEN not set; skipping Cloudflare deploy"
-            exit 0
-          fi
-          cd site
-          npx --yes wrangler deploy
