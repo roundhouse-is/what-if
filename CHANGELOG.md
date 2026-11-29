@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/roundhouse-is/what-if/compare/v0.2.0...v0.3.0) (2026-11-29)
+
+
+### Features
+
+* **media:** configure modalities and local opt-out ([e6c271f](https://github.com/roundhouse-is/what-if/commit/e6c271f0525d0ab1c3d0d3c1a7503bc734469249))
+
+
+### Bug Fixes
+
+* **mcp:** accept JSON-encoded map and array args ([09602ea](https://github.com/roundhouse-is/what-if/commit/09602ea79765ddd5a1bcb1b375ee47ceef24c59a))
+
+
+### Documentation
+
+* **skill:** document missing modality fallbacks ([fe2ca05](https://github.com/roundhouse-is/what-if/commit/fe2ca051c6855cf5aaf8fbc0a2ab7edbb6b86aea))
+* **skill:** tighten media and question guidance ([72b7d36](https://github.com/roundhouse-is/what-if/commit/72b7d3687360652ceb206afe0447b3f3c9975489))
+
 ## [0.2.0](https://github.com/roundhouse-is/what-if/compare/v0.1.0...v0.2.0) (2026-11-29)
 
 
