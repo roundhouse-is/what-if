@@ -316,6 +316,12 @@ func applyEnv(cfg *Config) error {
 			cfg.MediaRoots = cleaned
 		}
 	}
+	if err := setPositiveIntEnv(&cfg.MaxMediaBytes, "WHAT_IF_MAX_MEDIA_BYTES"); err != nil {
+		return err
+	}
+	if err := setPositiveIntEnv(&cfg.MaxMediaCount, "WHAT_IF_MAX_MEDIA_COUNT"); err != nil {
+		return err
+	}
 	if v, ok := os.LookupEnv("WHAT_IF_ALLOW_REMOTE_MEDIA"); ok && strings.TrimSpace(v) != "" {
 		b, err := strconv.ParseBool(strings.TrimSpace(v))
 		if err != nil {
@@ -364,6 +370,12 @@ func applyEnv(cfg *Config) error {
 		}
 		cfg.MediaUploadMaxCount = n
 	}
+	if err := setPositiveIntEnv(&cfg.MaxItems, "WHAT_IF_MAX_ITEMS"); err != nil {
+		return err
+	}
+	if err := setPositiveIntEnv(&cfg.MaxParallel, "WHAT_IF_MAX_PARALLEL"); err != nil {
+		return err
+	}
 	if v, ok := os.LookupEnv("WHAT_IF_SERVER_TOKEN"); ok {
 		cfg.ServerToken = strings.TrimSpace(v)
 	}
@@ -406,6 +418,30 @@ func applyEnv(cfg *Config) error {
 	setTierModel("accurate", "WHAT_IF_MODEL_ACCURATE")
 	setTierModel("omni", "WHAT_IF_MODEL_OMNI")
 
+	return nil
+}
+
+func setPositiveIntEnv[T ~int | ~int64](dst *T, envName string) error {
+	v, ok := os.LookupEnv(envName)
+	if !ok {
+		return nil
+	}
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" {
+		return nil
+	}
+	bitSize := 64
+	if _, isInt := any(*dst).(int); isInt {
+		bitSize = strconv.IntSize
+	}
+	n, err := strconv.ParseInt(trimmed, 10, bitSize)
+	if err != nil {
+		return fmt.Errorf("invalid %s %q: %w", envName, v, err)
+	}
+	if n <= 0 {
+		return fmt.Errorf("%s must be > 0, got %d", envName, n)
+	}
+	*dst = T(n)
 	return nil
 }
 

@@ -1,5 +1,6 @@
 # November 2026
 
+* **Feature**: [Add environment variable overrides for media and batch limits](29-add-limit-env-vars.md) - Wired `WHAT_IF_MAX_MEDIA_BYTES`, `WHAT_IF_MAX_MEDIA_COUNT`, `WHAT_IF_MAX_ITEMS`, and `WHAT_IF_MAX_PARALLEL` into `internal/config` with `> 0` validation and tests.
 * **Chore**: [Add pre-commit hooks and container-backed golangci-lint](29-add-pre-commit-and-lint.md) - Fixed `staticcheck` `QF1001` in `internal/media/store.go`, added container-backed `make lint` / `make lint/fix` and `make hooks/*`, and configured `.pre-commit-config.yaml`.
 * **Feature**: [Add opt-in remote HTTPS media fetch and authenticated upload endpoints](29-add-remote-media-and-uploads.md) - Added SSRF-safe allowlisted `https://` media fetches, authenticated `POST /_/media` (`os.OpenRoot`, TTL + quotas, `UserID` isolation), and writable `/tmp` in `scratch`.
 * **Feature**: [Add Windows builds, CI coverage, and path handling](29-add-windows-support.md) - Added `windows/amd64` and `windows/arm64` zip archives, native Windows CI, Windows `file://` URI and `%AppData%` config resolution, and `.gitattributes` LF rules.

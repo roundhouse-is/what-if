@@ -391,3 +391,54 @@ func TestRemoteMediaAndUploadConfig(t *testing.T) {
 		t.Fatalf("unexpected Redacted snapshot: %+v", red)
 	}
 }
+
+func TestLimitEnvOverrides(t *testing.T) {
+	clearWhatIfEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	t.Setenv("WHAT_IF_MAX_MEDIA_BYTES", "65536")
+	t.Setenv("WHAT_IF_MAX_MEDIA_COUNT", "4")
+	t.Setenv("WHAT_IF_MAX_ITEMS", "50")
+	t.Setenv("WHAT_IF_MAX_PARALLEL", "2")
+
+	loaded, err := Load("")
+	if err != nil {
+		t.Fatalf("Load env limits failed: %v", err)
+	}
+	if loaded.MaxMediaBytes != 65536 || loaded.MaxMediaCount != 4 || loaded.MaxItems != 50 || loaded.MaxParallel != 2 {
+		t.Fatalf("unexpected limits: bytes=%d count=%d items=%d parallel=%d",
+			loaded.MaxMediaBytes, loaded.MaxMediaCount, loaded.MaxItems, loaded.MaxParallel)
+	}
+	red := loaded.Redacted()
+	if red["max_media_bytes"] != int64(65536) || red["max_media_count"] != 4 || red["max_items"] != 50 || red["max_parallel"] != 2 {
+		t.Fatalf("unexpected Redacted limits: %+v", red)
+	}
+
+	for _, envName := range []string{
+		"WHAT_IF_MAX_MEDIA_BYTES",
+		"WHAT_IF_MAX_MEDIA_COUNT",
+		"WHAT_IF_MAX_ITEMS",
+		"WHAT_IF_MAX_PARALLEL",
+	} {
+		for _, badVal := range []string{"0", "-5", "nope"} {
+			t.Run(envName+"_"+badVal, func(t *testing.T) {
+				clearWhatIfEnv(t)
+				t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+				t.Setenv(envName, badVal)
+				if _, err := Load(""); err == nil {
+					t.Fatalf("expected error for %s=%q", envName, badVal)
+				}
+			})
+		}
+	}
+
+	// Cross-field validation applies when limits come via env vars too.
+	clearWhatIfEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("WHAT_IF_ENABLE_MEDIA_UPLOAD", "true")
+	t.Setenv("WHAT_IF_MAX_MEDIA_BYTES", "1048576")
+	t.Setenv("WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES", "524288")
+	if _, err := Load(""); err == nil {
+		t.Fatal("expected error when env WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES < WHAT_IF_MAX_MEDIA_BYTES")
+	}
+}

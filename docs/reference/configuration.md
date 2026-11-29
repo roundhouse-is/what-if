@@ -27,6 +27,8 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_LOCK_TIERS` | `false` | Restrict tool schemas and calls to configured tiers only |
 | `WHAT_IF_ENABLE_SPANS` | `false` | Enable `span` / `roundhouse.span` question support |
 | `WHAT_IF_MEDIA_ROOTS` | `$PWD` | OS path-list allowlist (`:` on Unix, `;` on Windows) for local media files |
+| `WHAT_IF_MAX_MEDIA_BYTES` | `26214400` | Maximum bytes per media file, remote fetch, or uploaded artifact (`25 MiB`) |
+| `WHAT_IF_MAX_MEDIA_COUNT` | `8` | Maximum media attachments per `decide` or scenario call |
 | `WHAT_IF_ALLOW_REMOTE_MEDIA` | `false` | Opt-in allowlisted `https://` remote media fetching with SSRF protection |
 | `WHAT_IF_REMOTE_MEDIA_ALLOW_HOSTS` | empty | Comma-separated hostnames or `*.suffix` patterns allowed when `allow_remote_media = true` |
 | `WHAT_IF_REMOTE_MEDIA_TIMEOUT` | `15s` | HTTP timeout for allowlisted remote media fetches |
@@ -35,6 +37,8 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_MEDIA_UPLOAD_TTL` | `15m` | Expiration lifetime for uploaded `media://<id>` artifacts |
 | `WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES` | `268435456` | Total active byte cap across ephemeral uploads (`256 MiB`) |
 | `WHAT_IF_MEDIA_UPLOAD_MAX_COUNT` | `128` | Maximum active uploaded artifacts |
+| `WHAT_IF_MAX_ITEMS` | `200` | Maximum batch `items` entries per `decide` call |
+| `WHAT_IF_MAX_PARALLEL` | `8` | Maximum concurrent upstream requests in batch `items` and `what_if` |
 | `WHAT_IF_FFMPEG_PATH` | `ffmpeg` | Path or binary name for non-WAV audio transcoding |
 | `WHAT_IF_FFMPEG_TIMEOUT` | `30s` | Maximum runtime per `ffmpeg` transcode invocation |
 | `WHAT_IF_SERVER_TOKEN` | empty | Optional bearer token guarding HTTP `/_/mcp` |
