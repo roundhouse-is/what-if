@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/roundhouse-is/what-if/compare/v0.3.0...v0.4.0) (2026-11-30)
+
+
+### Features
+
+* **decide:** add Kleene batch filter mode ([76f1105](https://github.com/roundhouse-is/what-if/commit/76f110570824ef6b9b98474efcb2e53cfe2d434c))
+* **mcp:** add workflow triggers and skill rules ([56f9d66](https://github.com/roundhouse-is/what-if/commit/56f9d66f9f70318264a0f6d76fef9701a1b77ec5))
+* **rerank:** accept structured JSON documents ([9d5762f](https://github.com/roundhouse-is/what-if/commit/9d5762fb44046cb6181dc15de6567bf68d800efc))
+* **site:** add a uses section to the landing ([d040290](https://github.com/roundhouse-is/what-if/commit/d040290ff4d14296afb985a321f9452a6264e10c))
+* **site:** show where what-if sits in agent work ([c848f3e](https://github.com/roundhouse-is/what-if/commit/c848f3eebf270d2b4db53224a01ba9b2697fcc9a))
+* **wire:** normalize usage, tier, and 429 hint ([19c7b14](https://github.com/roundhouse-is/what-if/commit/19c7b1440526d8d838cd3b756cbb79eadf93dd20))
+
 ## [0.3.0](https://github.com/roundhouse-is/what-if/compare/v0.2.0...v0.3.0) (2026-11-29)
 
 
