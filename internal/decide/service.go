@@ -385,8 +385,8 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 				continue
 			}
 			if req.Filter != "" {
-				outcome, _ := evaluateFilterItem(req.Questions, itemRes[i].Answers, req.Filter)
-				if outcome != filterUncertain {
+				outcome, _ := EvaluateFilterItem(req.Questions, itemRes[i].Answers, req.Filter)
+				if outcome != FilterUncertain {
 					continue
 				}
 			}
@@ -490,14 +490,14 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 		uncertainIDs := make([]string, 0)
 		dropped := 0
 		for _, entry := range outResults.Entries {
-			outcome, conf := evaluateFilterItem(req.Questions, entry.Value.Answers, req.Filter)
+			outcome, conf := EvaluateFilterItem(req.Questions, entry.Value.Answers, req.Filter)
 			switch outcome {
-			case filterMatch:
+			case FilterMatch:
 				matched.Set(entry.Key, FilteredItem{
 					Confidence: conf,
 					Answers:    entry.Value.Answers,
 				})
-			case filterUncertain:
+			case FilterUncertain:
 				uncertainIDs = append(uncertainIDs, entry.Key)
 			default:
 				dropped++
@@ -532,13 +532,22 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	}, nil
 }
 
-type filterOutcome uint8
+// FilterOutcome represents the Kleene 3-valued result of evaluating noul predicates.
+type FilterOutcome uint8
 
 const (
-	filterDrop filterOutcome = iota
-	filterUncertain
-	filterMatch
+	// FilterDrop means the item confidently fails the predicate.
+	FilterDrop FilterOutcome = iota
+	// FilterUncertain means the item cannot be resolved confidently.
+	FilterUncertain
+	// FilterMatch means the item confidently satisfies the predicate.
+	FilterMatch
 )
+
+// CountNoulQuestions returns the count of noul questions in qs.
+func CountNoulQuestions(qs *wire.OrderedMap[wire.Question]) int {
+	return countNoulQuestions(qs)
+}
 
 func countNoulQuestions(qs *wire.OrderedMap[wire.Question]) int {
 	if qs == nil {
@@ -553,9 +562,11 @@ func countNoulQuestions(qs *wire.OrderedMap[wire.Question]) int {
 	return n
 }
 
-func evaluateFilterItem(qs *wire.OrderedMap[wire.Question], answers *wire.OrderedMap[EnrichedAnswer], mode string) (filterOutcome, float64) {
+// EvaluateFilterItem evaluates Kleene 3-valued conjunction ("all") or disjunction ("any")
+// over noul answers in answers.
+func EvaluateFilterItem(qs *wire.OrderedMap[wire.Question], answers *wire.OrderedMap[EnrichedAnswer], mode string) (FilterOutcome, float64) {
 	if qs == nil {
-		return filterDrop, 0
+		return FilterDrop, 0
 	}
 	var (
 		hasFalse     bool
@@ -597,22 +608,22 @@ func evaluateFilterItem(qs *wire.OrderedMap[wire.Question], answers *wire.Ordere
 
 	if mode == "any" {
 		if trueCount > 0 {
-			return filterMatch, math.Round(maxTrueConf*1e6) / 1e6
+			return FilterMatch, math.Round(maxTrueConf*1e6) / 1e6
 		}
 		if hasUncertain {
-			return filterUncertain, 0
+			return FilterUncertain, 0
 		}
-		return filterDrop, 0
+		return FilterDrop, 0
 	}
 
 	// Default: "all" (Kleene 3-valued conjunction).
 	if hasFalse {
-		return filterDrop, 0
+		return FilterDrop, 0
 	}
 	if hasUncertain || trueCount == 0 {
-		return filterUncertain, 0
+		return FilterUncertain, 0
 	}
-	return filterMatch, math.Round(minTrueConf*1e6) / 1e6
+	return FilterMatch, math.Round(minTrueConf*1e6) / 1e6
 }
 
 // NormalizeRerankDocuments converts string or JSON object rerank entries into canonical strings,
