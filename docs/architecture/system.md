@@ -15,10 +15,12 @@ tags: [architecture, wires, mcp, media]
 | `internal/config` | Precedence loader (defaults, TOML, env, flags), unified tier/model resolver, secret redaction |
 | `internal/auth` | OAuth 2.1 Resource Server verifier (RFC 8414/OIDC discovery, asymmetric JWKS/JWT, RFC 7662 introspection, RFC 9728 metadata) |
 | `internal/media` | Root-contained file resolution, magic-byte sniffer, bounded `ffmpeg` PCM WAV audio transcoder |
-| `internal/wire` | HTTP client with 429/529 retry backoff, 16 MiB cap, and adapters for System One, OpenAI Decisions, OpenRouter, Liquid, Rerank, and Models |
+| `internal/wire` | HTTP client with 429/529 retry backoff, 16 MiB cap, wire adapters (System One, OpenAI Decisions, OpenRouter, Liquid, Rerank, Models), VCR cassettes, and `os.OpenRoot` local cache |
 | `internal/decide` | Pre-flight validation, bounded parallel `items` and `what_if` fan-out, JSON merge patches, `top2_margin`, and `min_confidence` abstention |
+| `internal/eval` | Streaming golden-set calibration evaluator computing Brier score, log loss, ECE/ACE, AURC, and selective accuracy cutoffs |
+| `internal/lint` | Zero-network question design linter (`Q001`-`Q008`) plus opt-in sensor-backed checks (`S001`-`S003`) |
 | `internal/mcpserver` | `stdio` and Streamable HTTP (`/_/mcp`) MCP server, Skills over MCP (`io.modelcontextprotocol/skills`), embedded instructions, and dynamic locked-tier schemas |
-| `internal/cli` | Cobra commands (`mcp`, `serve`, `ask`, `compare`, `filter`, `rerank`, `models`, `doctor`, `version`) |
+| `internal/cli` | Cobra commands (`mcp`, `serve`, `ask`, `compare`, `filter`, `eval`, `lint`, `rerank`, `models`, `doctor`, `version`) |
 | `skills` | Embedded `what-if` Agent Skill (`skill://what-if/SKILL.md`) compiled into the binary via Go `embed.FS` |
 
 ## Wire selection and portability
@@ -37,6 +39,8 @@ flowchart TD
 ```
 
 All requests send only standard `Authorization: Bearer <key>` and `Content-Type: application/json`. Roundhouse-specific diagnostics (`x-roundhouse-request-id`, `x-roundhouse-warning`, `x-roundhouse-dropped-fields`) are read opportunistically from response headers without requiring custom request headers.
+
+VCR cassettes (`--record` / `--replay`) and the opt-in `os.OpenRoot` disk cache (`[cache]`) operate inside `internal/wire` below `decide.EnrichReply`. Request digests hash normalized model, wire, state, media SHA-256 digests, and question schemas while excluding credentials, hostnames, `cache_key`, and per-question `min_confidence`, so recorded responses remain threshold-independent across offline `what-if eval` sweeps and `ask`/`compare`/`filter` runs while `--replay` blocks outbound HTTP sockets fail-closed.
 
 ## Sensor enrichment math
 

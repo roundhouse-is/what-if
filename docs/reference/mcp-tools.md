@@ -66,7 +66,7 @@ Rank candidate strings or structured JSON objects against a query after search o
 
 ## Response telemetry envelope
 
-All tool responses (`decide` single, `decide` batch/filter, `what_if`, and `rerank`) normalize top-level `model`, `tier` (when resolved via a configured tier), `usage` (`input_tokens`, `output_tokens`, `total_tokens`), and `meta.latency_ms`. When opt-in tier cascading triggers, escalated answers carry `escalated_from`, `meta.escalated` / `meta.initial_tier` / `meta.escalated_questions` are populated on single results, and `meta.escalated_count` reports re-evaluated items on batches.
+All tool responses (`decide` single, `decide` batch/filter, `what_if`, and `rerank`) normalize top-level `model`, `tier` (when resolved via a configured tier), `usage` (`input_tokens`, `output_tokens`, `total_tokens`), and `meta.latency_ms`. When opt-in tier cascading triggers, escalated answers carry `escalated_from`, `meta.escalated` / `meta.initial_tier` / `meta.escalated_questions` are populated on single results, and `meta.escalated_count` reports re-evaluated items on batches. Local disk cache hits set `meta.cache_hit: true`.
 
 Upstream HTTP `429` and `529` responses are retried internally with backoff (`MaxRetries = 3`); exhausted retries append `(retries exhausted after N attempts; do not retry)` so callers do not trigger retry spirals.
 

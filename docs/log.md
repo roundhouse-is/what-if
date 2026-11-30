@@ -2,6 +2,10 @@
 
 Changes to this documentation bundle: pages added, deprecated, or restructured. Software releases and code changes belong in `CHANGELOG.md`.
 
+## 2026-12-01
+
+* **Feature**: [December 2026](logs/2026-12/01-add-vcr-cache-eval-and-lint.md) - Added wire-layer VCR record/replay, `os.OpenRoot` local cache, `what-if eval` empirical calibration evaluator, and `what-if lint` question design linter.
+
 ## 2026-11-29
 
 * **Migration**: [November 2026](logs/2026-11/29-migrate-repo-and-release-automation.md) - Migrated module and docs to `roundhouse-is/what-if`, upgraded dependencies, pinned GitHub Actions SHAs, and added Dependabot and Release Please.

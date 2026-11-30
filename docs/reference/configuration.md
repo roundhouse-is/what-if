@@ -64,6 +64,12 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_AUTH_ALLOW_MISSING_EXPIRATION` | `false` | Allow verified tokens that omit an `exp` claim |
 | `WHAT_IF_AUTH_PASSTHROUGH` | `false` | Forward caller-supplied upstream API keys from HTTP MCP requests |
 | `WHAT_IF_AUTH_PASSTHROUGH_HEADER` | empty | Override pass-through header (default: `X-Upstream-API-Key` with A/B, `Authorization` standalone) |
+| `WHAT_IF_RECORD` | empty | JSONL VCR cassette path to record normalized wire replies |
+| `WHAT_IF_REPLAY` | empty | JSONL VCR cassette path for offline deterministic replay |
+| `WHAT_IF_CACHE_ENABLED` | `false` | Enable `os.OpenRoot` content-addressed local disk cache for calibrated wire replies |
+| `WHAT_IF_CACHE_DIR` | user cache dir | Override local disk cache directory (defaults to `<UserCacheDir>/what-if/cache`) |
+| `WHAT_IF_CACHE_TTL` | `24h` | Entry expiration TTL for local disk wire cache (`> 0`) |
+| `WHAT_IF_CACHE_MAX_BYTES` | `268435456` | Maximum disk cache budget in bytes (`256 MiB`) before oldest eviction |
 | `WHAT_IF_TIMEOUT` | `60s` | Per-request upstream HTTP timeout |
 
 ## Example `config.toml`
@@ -117,6 +123,12 @@ introspection_client_secret_env = "WHAT_IF_AUTH_INTROSPECTION_CLIENT_SECRET"
 required_scopes = ["decide:read"]
 passthrough = true
 # passthrough_header = "X-Upstream-API-Key"
+
+[cache]
+enabled = false
+# dir = "/var/cache/what-if"
+ttl = "24h"
+max_bytes = 268435456
 ```
 
 Each `[tiers.<name>]` section may override `base_url`, `api_key`, `api_key_env`, `api_key_file`, `wire`, `min_confidence`, `escalate_to`, and `escalate_min_margin` independently for heterogeneous backends. Cycles and self-references in `escalate_to` are rejected on load.
