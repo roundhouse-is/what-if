@@ -1,5 +1,6 @@
 # November 2026
 
+* **Feature**: [Add tier cascading, streaming filter, span highlights, and baseline sensitivity](30-add-cascading-filter-spans-and-deltas.md) - Added opt-in tier cascading, counterfactual baseline deltas and sensitivity ranking, streaming `what-if filter`, and `--span` CLI terminal highlighting.
 * **Feature**: [Add batch filter, structured rerank, uniform usage, and error guidance](30-add-batch-filter-and-usage-guidance.md) - Documented `decide.filter` (`all`/`any`), structured JSON object documents in `rerank`, uniform `model`/`tier`/`usage`/`latency_ms` telemetry, exhausted retry messaging, and stakes-aware `uncertain` and error guidance.
 * **Change**: [Add a uses section to the landing page](30-add-uses-section.md) - A flow from an agent's fork to act or ask, and a table of agent moments mapped to tools, on the landing page.
 * **Feature**: [Configure media modalities, local root opt-out, and capability-aware schemas](29-configurable-media-modalities-and-local-opt-out.md) - Added `media_modalities` (`WHAT_IF_MEDIA_MODALITIES`), `media_roots` opt-out (`[]`/`none`), runtime enforcement, capability-aware MCP schemas/instructions, and `list_deciders.media`.

@@ -23,6 +23,7 @@ Use after search or retrieval to filter or tag candidate items against criteria,
 | `filter` | `"all" \| "any"` | No | Optional batch filter when `items` and at least one `noul` question are provided. Evaluates Kleene 3-valued logic over `noul` questions and returns compact `matched` items (with `confidence` and all question `answers`, including `choice`/`score` tags), `uncertain_ids`, and `dropped_count` instead of `results` |
 | `model` | `string` | No | Omit for auto (`fast`, or `omni` when `tiers.omni` and audio/video are active); accepts tier names or raw model ID (unless locked) |
 | `min_confidence` | `number` | No | Override abstention floor in `[0, 1]` |
+| `escalate` | `boolean` | No | Override tier cascading: `true` escalates uncertain answers (non-refused) to `tiers.accurate` or tier `escalate_to`; `false` disables configured escalation |
 | `cache_key` | `string` | No | Mapped to standard `prompt_cache_key` on `/v1/decisions` |
 
 Filter behavior (`filter` over `noul` questions):
@@ -42,12 +43,14 @@ Evaluate 2 to 16 named counterfactual scenarios against one shared `questions` r
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `base_state` | `any` | No | Shared baseline state |
+| `include_baseline` | `boolean` | No | Evaluate `base_state` as a baseline anchor for signed deltas and sensitivity ranking (defaults to `true` when `base_state` and any scenario `patch` are set) |
 | `scenarios` | `map<id, Scenario>` | Yes | 2 to 16 entries; each `{state?, patch?, media?, model?}` |
 | `questions` | `map<id, Question>` | Yes | Shared question rubric |
 | `model` | `string` | No | Default model or tier for scenarios that omit `model` |
 | `min_confidence` | `number` | No | Call-level abstention floor |
+| `escalate` | `boolean` | No | Override tier cascading across scenario evaluations |
 
-Returns per-scenario enriched answers plus a `comparison` map summarizing `min`, `max`, `max_delta`, and high-to-low `ranking` for `noul`/`score`, and `picks`, `flipped`, and `min_margin` for `choice`, alongside top-level `model`, `tier`, `usage`, and `meta.latency_ms`.
+Returns per-scenario enriched answers, optional `baseline`, a `comparison` map (`min`, `max`, `max_delta`, `ranking`, `picks`, `flipped`, `min_margin`, plus `baseline_value` / `baseline_pick`, signed `deltas_vs_base`, and `flips_vs_base` when baseline runs), and a `sensitivity` ranking (`max_leverage`, `mean_leverage`, `flip_count`, `flipped_questions`), alongside top-level `model`, `tier`, `usage`, and `meta.latency_ms`.
 
 ## `rerank`
 
@@ -63,7 +66,7 @@ Rank candidate strings or structured JSON objects against a query after search o
 
 ## Response telemetry envelope
 
-All tool responses (`decide` single, `decide` batch/filter, `what_if`, and `rerank`) normalize top-level `model`, `tier` (when resolved via a configured tier), `usage` (`input_tokens`, `output_tokens`, `total_tokens`), and `meta.latency_ms`.
+All tool responses (`decide` single, `decide` batch/filter, `what_if`, and `rerank`) normalize top-level `model`, `tier` (when resolved via a configured tier), `usage` (`input_tokens`, `output_tokens`, `total_tokens`), and `meta.latency_ms`. When opt-in tier cascading triggers, escalated answers carry `escalated_from`, `meta.escalated` / `meta.initial_tier` / `meta.escalated_questions` are populated on single results, and `meta.escalated_count` reports re-evaluated items on batches.
 
 Upstream HTTP `429` and `529` responses are retried internally with backoff (`MaxRetries = 3`); exhausted retries append `(retries exhausted after N attempts; do not retry)` so callers do not trigger retry spirals.
 

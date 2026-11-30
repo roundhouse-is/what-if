@@ -22,6 +22,8 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_MODEL` | empty | Default / `fast` tier model (`WHAT_IF_MODEL_FAST` alias) |
 | `WHAT_IF_MODEL_ACCURATE` | empty | `accurate` tier model |
 | `WHAT_IF_MODEL_OMNI` | empty | `omni` tier model (auto-selected for audio/video) |
+| `WHAT_IF_ESCALATE_TO` | empty | Target tier for opt-in `fast` tier cascading (e.g. `accurate`) |
+| `WHAT_IF_ESCALATE_MIN_MARGIN` | empty | Choice `top2_margin` floor in `[0, 1]` triggering `fast` tier cascading |
 | `WHAT_IF_MIN_CONFIDENCE` | `0.0` | Default abstention threshold (`[0, 1]`) |
 | `WHAT_IF_ALLOW_MODELS` | empty | Comma-separated allowlist for raw model overrides |
 | `WHAT_IF_LOCK_TIERS` | `false` | Restrict tool schemas and calls to configured tiers only |
@@ -94,6 +96,8 @@ server_token_env = "WHAT_IF_SERVER_TOKEN"
 [tiers.fast]
 model = "clef-flash"
 min_confidence = 0.70
+# escalate_to = "accurate"
+# escalate_min_margin = 0.15
 
 [tiers.accurate]
 model = "clef-27b"
@@ -115,7 +119,7 @@ passthrough = true
 # passthrough_header = "X-Upstream-API-Key"
 ```
 
-Each `[tiers.<name>]` section may override `base_url`, `api_key`, `api_key_env`, `api_key_file`, `wire`, and `min_confidence` independently for heterogeneous backends.
+Each `[tiers.<name>]` section may override `base_url`, `api_key`, `api_key_env`, `api_key_file`, `wire`, `min_confidence`, `escalate_to`, and `escalate_min_margin` independently for heterogeneous backends. Cycles and self-references in `escalate_to` are rejected on load.
 
 ## HTTP auth composition
 

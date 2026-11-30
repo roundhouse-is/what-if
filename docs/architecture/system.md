@@ -18,7 +18,7 @@ tags: [architecture, wires, mcp, media]
 | `internal/wire` | HTTP client with 429/529 retry backoff, 16 MiB cap, and adapters for System One, OpenAI Decisions, OpenRouter, Liquid, Rerank, and Models |
 | `internal/decide` | Pre-flight validation, bounded parallel `items` and `what_if` fan-out, JSON merge patches, `top2_margin`, and `min_confidence` abstention |
 | `internal/mcpserver` | `stdio` and Streamable HTTP (`/_/mcp`) MCP server, Skills over MCP (`io.modelcontextprotocol/skills`), embedded instructions, and dynamic locked-tier schemas |
-| `internal/cli` | Cobra commands (`mcp`, `serve`, `ask`, `compare`, `rerank`, `models`, `doctor`, `version`) |
+| `internal/cli` | Cobra commands (`mcp`, `serve`, `ask`, `compare`, `filter`, `rerank`, `models`, `doctor`, `version`) |
 | `skills` | Embedded `what-if` Agent Skill (`skill://what-if/SKILL.md`) compiled into the binary via Go `embed.FS` |
 
 ## Wire selection and portability
@@ -48,6 +48,8 @@ All requests send only standard `Authorization: Bearer <key>` and `Content-Type:
 | `span` | `spans[]` (`label`, `text`, `start`, `end`, `score`) | Opt-in via `enable_spans`; Unicode code point offsets |
 
 Abstention precedence: question `min_confidence` overrides call `min_confidence`, which overrides the resolved tier `min_confidence`. If `x-roundhouse-warning` contains `uncalibrated`, `calibrated` is set to `false` in the tool response.
+
+Opt-in tier cascading (`tiers.<name>.escalate_to` or per-call `escalate: true`) re-evaluates only uncertain or low-margin non-refused questions (or `uncertain_ids` in filtered batches) on the escalation tier in one bounded second pass, skipping mismatched audio/video targets and cross-origin keyless pass-through calls. When `what_if` compares RFC 7396 patches against `base_state`, `base_state` is evaluated alongside scenarios to compute signed `deltas_vs_base`, `flips_vs_base`, and normalized leverage `sensitivity`.
 
 ## Skills over MCP
 

@@ -24,11 +24,14 @@ tags: [reference, cli, flags]
 |---|---|---|
 | `what-if mcp` | Run MCP server over `stdio` | Zero stdout logging; logs go to `stderr` |
 | `what-if serve` | Run Streamable HTTP MCP server at `/_/mcp` | `--listen` (default `127.0.0.1:8790`) |
-| `what-if ask` | Evaluate one state and optional media files | `--state` (`@file` or `-`), `--media`, `--noul`, `--choice`, `--score`, `--questions-file`, `--min-confidence`, `--fail-uncertain`, `--json` |
-| `what-if compare` | Compare 2 to 16 counterfactual scenarios | `--base-state`, `--scenario name=@file`, `--noul`, `--choice`, `--score`, `--questions-file`, `--min-confidence`, `--fail-uncertain`, `--json` |
+| `what-if ask` | Evaluate one state and optional media files | `--state` (`@file` or `-`), `--media`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--min-confidence`, `--escalate`, `--no-escalate`, `--fail-uncertain`, `--json` |
+| `what-if compare` | Compare 2 to 16 counterfactual scenarios | `--base-state`, `--include-baseline`, `--no-baseline`, `--scenario name=@file`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--min-confidence`, `--escalate`, `--no-escalate`, `--fail-uncertain`, `--json` |
+| `what-if filter` | Stream and filter `stdin` lines or JSONL records via Kleene `noul` predicates | `--mode` (`all`/`any`), `--input-format` (`auto`/`lines`/`jsonl`), `--field`, `--context`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--min-confidence`, `--escalate`, `--no-escalate`, `--invert-match` (`-v`), `--on-uncertain` (`drop`/`keep`/`stderr`/`fail`), `--annotate`, `--keep-order`, `--parallel`, `--max-line-bytes` |
 | `what-if rerank` | Rank documents against a query | `--query`, `--doc`, `--docs-file`, `--top-n`, `--return-documents`, `--json` |
 | `what-if models` | Show configured tiers and live upstream models | `--no-upstream`, `--json` |
 | `what-if doctor` | Validate config, media roots, `ffmpeg`, and upstream connectivity | `--json` |
 | `what-if version` | Print build version, commit, and timestamp | None |
 
-`ask` and `compare` exit with status `2` when `--fail-uncertain` is set and any returned answer has `uncertain: true`.
+`ask` and `compare` exit with status `2` when `--fail-uncertain` is set and any returned answer has `uncertain: true`. When `--span` is provided on `ask` with a text `--state`, table output appends Unicode rune-offset span highlights (`NO_COLOR` and non-TTY safe).
+
+`filter` matches `grep` exit conventions: `0` when one or more items emit to `stdout`, `1` when zero items match cleanly, and `2` on input/upstream errors or when `--on-uncertain=fail` encounters an uncertain verdict.
