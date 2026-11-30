@@ -102,14 +102,38 @@ func (s *Service) InitUploadStore() error {
 	return nil
 }
 
-// Close releases background resources held by s, including any ephemeral media upload store.
-func (s *Service) Close() error {
-	if s.Loader.Uploads != nil {
-		err := s.Loader.Uploads.Close()
-		s.Loader.Uploads = nil
-		return err
+// InitWireStorage initializes VCR cassette recording/replay or the local wire cache.
+func (s *Service) InitWireStorage() error {
+	if s.Wire == nil {
+		return nil
 	}
-	return nil
+	switch {
+	case strings.TrimSpace(s.Cfg.RecordPath) != "":
+		return s.Wire.EnableRecord(s.Cfg.RecordPath)
+	case strings.TrimSpace(s.Cfg.ReplayPath) != "":
+		return s.Wire.EnableReplay(s.Cfg.ReplayPath)
+	case s.Cfg.Cache.Enabled && !s.Cfg.NoCache:
+		return s.Wire.EnableCache(s.Cfg.Cache.Dir, s.Cfg.Cache.TTL.Duration, s.Cfg.Cache.MaxBytes)
+	default:
+		return nil
+	}
+}
+
+// Close releases background and file resources held by s.
+func (s *Service) Close() error {
+	var errs []error
+	if s.Loader.Uploads != nil {
+		if err := s.Loader.Uploads.Close(); err != nil {
+			errs = append(errs, err)
+		}
+		s.Loader.Uploads = nil
+	}
+	if s.Wire != nil {
+		if err := s.Wire.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // DecideRequest covers single-state and batch-items decision evaluation.

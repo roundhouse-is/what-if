@@ -29,6 +29,7 @@ func newAskCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = svc.Close() }()
 			stateVal, hasState, err := parseStateSpec(cmd.InOrStdin(), stateSpec, cmd.Flags().Changed("state"))
 			if err != nil {
 				return err

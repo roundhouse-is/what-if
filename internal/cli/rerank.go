@@ -28,6 +28,7 @@ func newRerankCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = svc.Close() }()
 			allDocs := append([]string(nil), docs...)
 			if docsFile != "" {
 				fileDocs, err := readDocsFile(docsFile)

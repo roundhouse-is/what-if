@@ -35,6 +35,7 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = svc.Close() }()
 			baseVal, hasBase, err := parseStateSpec(cmd.InOrStdin(), baseStateSpec, cmd.Flags().Changed("base-state"))
 			if err != nil {
 				return err

@@ -39,6 +39,9 @@ type PersistentFlags struct {
 	Wire       string
 	Model      string
 	MediaRoots []string
+	Record     string
+	Replay     string
+	NoCache    bool
 	lastCfg    config.Config
 }
 
@@ -64,6 +67,9 @@ func newRootWithFlags() (*cobra.Command, *PersistentFlags) {
 	pf.StringVar(&flags.Wire, "wire", "", "Override wire (auto, systemone, openai, openrouter, liquid)")
 	pf.StringVar(&flags.Model, "model", "", "Override model ID or semantic tier")
 	pf.StringSliceVar(&flags.MediaRoots, "media-root", nil, "Allowed media root directory (repeatable)")
+	pf.StringVar(&flags.Record, "record", "", "Record upstream wire replies to JSONL cassette")
+	pf.StringVar(&flags.Replay, "replay", "", "Replay wire replies deterministically offline from JSONL cassette")
+	pf.BoolVar(&flags.NoCache, "no-cache", false, "Bypass local disk response cache for this run")
 
 	root.AddCommand(
 		newMCPCmd(flags),
@@ -126,6 +132,22 @@ func applyPersistentOverrides(cfg *config.Config, flags *PersistentFlags) {
 	if len(flags.MediaRoots) > 0 {
 		cfg.MediaRoots = append([]string(nil), flags.MediaRoots...)
 	}
+	rec := strings.TrimSpace(flags.Record)
+	rep := strings.TrimSpace(flags.Replay)
+	switch {
+	case rec != "" && rep != "":
+		cfg.RecordPath = rec
+		cfg.ReplayPath = rep
+	case rec != "":
+		cfg.RecordPath = rec
+		cfg.ReplayPath = ""
+	case rep != "":
+		cfg.ReplayPath = rep
+		cfg.RecordPath = ""
+	}
+	if flags.NoCache {
+		cfg.NoCache = true
+	}
 }
 
 func loadService(flags *PersistentFlags) (*decide.Service, error) {
@@ -133,7 +155,12 @@ func loadService(flags *PersistentFlags) (*decide.Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decide.NewService(cfg), nil
+	svc := decide.NewService(cfg)
+	if err := svc.InitWireStorage(); err != nil {
+		_ = svc.Close()
+		return nil, err
+	}
+	return svc, nil
 }
 
 func writeJSON(w io.Writer, v any) error {

@@ -39,12 +39,63 @@ type rerankWireResponse struct {
 }
 
 // Rerank queries POST /v1/rerank and falls back to chunked System One noul checks
-// if the endpoint returns HTTP 404, 405, or 501.
+// if the endpoint returns HTTP 404, 405, or 501, honoring VCR cassettes and local cache.
 func (c *Client) Rerank(ctx context.Context, target config.ResolvedTarget, query string, docs []string, topN *int, returnDocs bool) (RerankReply, error) {
 	if len(docs) == 0 {
 		return RerankReply{}, errors.New("documents must not be empty")
 	}
 
+	if c.Cassette != nil && c.Cassette.Mode() == "replay" {
+		digest, err := ComputeRerankDigest(target, query, docs, topN, returnDocs)
+		if err != nil {
+			return RerankReply{}, err
+		}
+		reply, ok, err := c.Cassette.LookupRerank(digest)
+		if err != nil {
+			return RerankReply{}, err
+		}
+		if !ok {
+			return RerankReply{}, fmt.Errorf("vcr replay miss for %s (op=rerank, model=%s, docs=%d)", digest, target.Model, len(docs))
+		}
+		return reply, nil
+	}
+
+	if c.Cassette != nil && c.Cassette.Mode() == "record" {
+		digest, err := ComputeRerankDigest(target, query, docs, topN, returnDocs)
+		if err != nil {
+			return RerankReply{}, err
+		}
+		reply, err := c.rerankNetwork(ctx, target, query, docs, topN, returnDocs)
+		if err != nil {
+			return RerankReply{}, err
+		}
+		if err := c.Cassette.RecordRerank(digest, target.Model, reply); err != nil {
+			return RerankReply{}, err
+		}
+		return reply, nil
+	}
+
+	if c.Cache != nil {
+		digest, err := ComputeRerankDigest(target, query, docs, topN, returnDocs)
+		if err == nil {
+			if reply, ok := c.Cache.GetRerank(digest); ok {
+				return reply, nil
+			}
+		}
+		reply, netErr := c.rerankNetwork(ctx, target, query, docs, topN, returnDocs)
+		if netErr != nil {
+			return RerankReply{}, netErr
+		}
+		if err == nil && reply.Meta.Calibrated {
+			_ = c.Cache.PutRerank(digest, reply)
+		}
+		return reply, nil
+	}
+
+	return c.rerankNetwork(ctx, target, query, docs, topN, returnDocs)
+}
+
+func (c *Client) rerankNetwork(ctx context.Context, target config.ResolvedTarget, query string, docs []string, topN *int, returnDocs bool) (RerankReply, error) {
 	urlStr, err := endpointURL(target.BaseURL, "/v1/rerank")
 	if err != nil {
 		return RerankReply{}, err
@@ -120,6 +171,7 @@ func (c *Client) rerankViaNoul(ctx context.Context, target config.ResolvedTarget
 	var totalIn, totalOut, totalTok int64
 	var lastModel string
 	var lastMeta ReplyMeta
+	allCalibrated := true
 
 	for start := 0; start < len(docs); start += rerankChunkSize {
 		end := min(start+rerankChunkSize, len(docs))
@@ -136,7 +188,7 @@ func (c *Client) rerankViaNoul(ctx context.Context, target config.ResolvedTarget
 			})
 		}
 
-		reply, err := c.Decide(ctx, target, Ask{
+		reply, err := c.decideNetwork(ctx, target, Ask{
 			Model:     target.Model,
 			State:     query,
 			HasState:  true,
@@ -147,6 +199,9 @@ func (c *Client) rerankViaNoul(ctx context.Context, target config.ResolvedTarget
 		}
 		lastModel = reply.Model
 		lastMeta = reply.Meta
+		if !reply.Meta.Calibrated {
+			allCalibrated = false
+		}
 		totalIn += reply.Usage.InputTokens
 		totalOut += reply.Usage.OutputTokens
 		totalTok += reply.Usage.TotalTokens
@@ -178,6 +233,7 @@ func (c *Client) rerankViaNoul(ctx context.Context, target config.ResolvedTarget
 		scores = scores[:*topN]
 	}
 
+	lastMeta.Calibrated = allCalibrated
 	lastMeta.ScoreKind = "noul"
 	lastMeta.LatencyMS = round2(float64(time.Since(started).Microseconds()) / 1000.0)
 	lastMeta.Warnings = append(lastMeta.Warnings, "rerank_noul_fallback")

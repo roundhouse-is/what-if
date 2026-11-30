@@ -200,6 +200,7 @@ type ReplyMeta struct {
 	RequestID          string   `json:"request_id,omitempty"`
 	LatencyMS          float64  `json:"latency_ms"`
 	Calibrated         bool     `json:"calibrated"`
+	CacheHit           bool     `json:"cache_hit,omitempty"`
 	Warnings           []string `json:"warnings,omitempty"`
 	DroppedFields      []string `json:"dropped_fields,omitempty"`
 	ScoreKind          string   `json:"score_kind,omitempty"`

@@ -27,6 +27,8 @@ const (
 type Client struct {
 	HTTP       *http.Client
 	MaxRetries int
+	Cassette   *Cassette
+	Cache      *DiskCache
 }
 
 // NewClient constructs a wire Client with the given default request timeout.
@@ -40,6 +42,73 @@ func NewClient(timeout time.Duration) *Client {
 	}
 }
 
+// EnableRecord attaches a JSONL VCR cassette recorder at path.
+func (c *Client) EnableRecord(path string) error {
+	if c.Cassette != nil {
+		return errors.New("vcr cassette already configured")
+	}
+	cas, err := NewCassetteRecorder(path)
+	if err != nil {
+		return err
+	}
+	c.Cassette = cas
+	return nil
+}
+
+// EnableReplay loads a JSONL VCR cassette at path and blocks outbound HTTP sockets.
+func (c *Client) EnableReplay(path string) error {
+	if c.Cassette != nil {
+		return errors.New("vcr cassette already configured")
+	}
+	cas, err := NewCassetteReplayer(path)
+	if err != nil {
+		return err
+	}
+	c.Cassette = cas
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{Timeout: config.DefaultTimeout}
+	}
+	c.HTTP.Transport = replayBlockedTransport{}
+	return nil
+}
+
+// EnableCache initializes an os.Root-confined content-addressed response cache.
+func (c *Client) EnableCache(dir string, ttl time.Duration, maxBytes int64) error {
+	if c.Cache != nil {
+		if err := c.Cache.Close(); err != nil {
+			return err
+		}
+		c.Cache = nil
+	}
+	dc, err := NewDiskCache(dir, ttl, maxBytes)
+	if err != nil {
+		return err
+	}
+	c.Cache = dc
+	return nil
+}
+
+// Close releases open VCR cassette and disk cache handles held by c.
+func (c *Client) Close() error {
+	if c == nil {
+		return nil
+	}
+	var errs []error
+	if c.Cassette != nil {
+		if err := c.Cassette.Close(); err != nil {
+			errs = append(errs, err)
+		}
+		c.Cassette = nil
+	}
+	if c.Cache != nil {
+		if err := c.Cache.Close(); err != nil {
+			errs = append(errs, err)
+		}
+		c.Cache = nil
+	}
+	return errors.Join(errs...)
+}
+
 type httpResponse struct {
 	StatusCode int
 	Body       []byte
@@ -47,8 +116,59 @@ type httpResponse struct {
 	LatencyMS  float64
 }
 
-// Decide dispatches Ask to the resolved target using standard endpoints.
+// Decide dispatches Ask via VCR replay/record, local cache, or upstream HTTP.
 func (c *Client) Decide(ctx context.Context, target config.ResolvedTarget, ask Ask) (Reply, error) {
+	if c.Cassette != nil && c.Cassette.Mode() == "replay" {
+		digest, _, err := ComputeDecideDigest(target, ask)
+		if err != nil {
+			return Reply{}, err
+		}
+		reply, ok, err := c.Cassette.LookupDecide(digest)
+		if err != nil {
+			return Reply{}, err
+		}
+		if !ok {
+			return Reply{}, fmt.Errorf("vcr replay miss for %s (op=decide, model=%s, questions=[%s])", digest, target.Model, strings.Join(ask.Questions.Keys(), ","))
+		}
+		return reply, nil
+	}
+
+	if c.Cassette != nil && c.Cassette.Mode() == "record" {
+		digest, mediaDigests, err := ComputeDecideDigest(target, ask)
+		if err != nil {
+			return Reply{}, err
+		}
+		reply, err := c.decideNetwork(ctx, target, ask)
+		if err != nil {
+			return Reply{}, err
+		}
+		if err := c.Cassette.RecordDecide(digest, target.Model, reply.Meta.Wire, mediaDigests, reply); err != nil {
+			return Reply{}, err
+		}
+		return reply, nil
+	}
+
+	if c.Cache != nil {
+		digest, _, err := ComputeDecideDigest(target, ask)
+		if err == nil {
+			if reply, ok := c.Cache.GetDecide(digest); ok {
+				return reply, nil
+			}
+		}
+		reply, netErr := c.decideNetwork(ctx, target, ask)
+		if netErr != nil {
+			return Reply{}, netErr
+		}
+		if err == nil && reply.Meta.Calibrated {
+			_ = c.Cache.PutDecide(digest, reply)
+		}
+		return reply, nil
+	}
+
+	return c.decideNetwork(ctx, target, ask)
+}
+
+func (c *Client) decideNetwork(ctx context.Context, target config.ResolvedTarget, ask Ask) (Reply, error) {
 	wireMode := selectWire(target.Wire, ask)
 	switch wireMode {
 	case "systemone":

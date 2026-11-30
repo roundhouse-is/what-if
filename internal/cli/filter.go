@@ -82,6 +82,7 @@ func newFilterCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return &ExitError{Code: 2, Err: err}
 			}
+			defer func() { _ = svc.Close() }()
 			emitted, runErr := runFilterStream(cmd.Context(), svc, qs, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
 			if runErr != nil {
 				return &ExitError{Code: 2, Err: runErr}
@@ -152,6 +153,12 @@ func buildFilterConfig(
 	if err != nil {
 		return filterOpts{}, nil, nil, err
 	}
+	success := false
+	defer func() {
+		if !success {
+			_ = svc.Close()
+		}
+	}()
 	qs, err := qf.build()
 	if err != nil {
 		return filterOpts{}, nil, nil, err
@@ -188,6 +195,7 @@ func buildFilterConfig(
 		parallel = 1
 	}
 
+	success = true
 	return filterOpts{
 		mode:         mode,
 		inputFormat:  inputFormat,

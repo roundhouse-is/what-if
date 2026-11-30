@@ -20,6 +20,7 @@ func newModelsCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = svc.Close() }()
 			res, err := svc.ListDeciders(cmd.Context(), !noUpstream)
 			if err != nil {
 				return err

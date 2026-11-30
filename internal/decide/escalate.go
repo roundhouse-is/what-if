@@ -143,6 +143,7 @@ func (s *Service) applyEscalation(
 
 	res.Calibrated = res.Calibrated && subReply.Meta.Calibrated
 	res.Meta.Calibrated = res.Calibrated
+	res.Meta.CacheHit = res.Meta.CacheHit && subReply.Meta.CacheHit
 	res.Meta.Escalated = true
 	res.Meta.InitialTier = initialTier
 	res.Meta.EscalatedQuestions = retryQs.Keys()

@@ -488,3 +488,95 @@ func TestCLIAskEscalateFlags(t *testing.T) {
 		t.Fatalf("expected escalated success, err=%v models=%v out=%s", err, seenModels, out)
 	}
 }
+
+func TestCLIVCRRecordReplayAndNoCache(t *testing.T) {
+	dir := t.TempDir()
+	var upstreamCalls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls++
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/rerank" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "clef-rerank",
+				"results": []map[string]any{
+					{"index": 0, "relevance_score": 0.94},
+				},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   "clef-flash",
+			"answers": map[string]any{"ok": map[string]any{"type": "noul", "noul": 0.85}},
+			"usage":   map[string]int64{"input_tokens": 11},
+		})
+	}))
+
+	cacheDir := filepath.Join(dir, "cache")
+	cassettePath := filepath.Join(dir, "cli-cassette.jsonl")
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfgBody := "base_url = \"" + upstream.URL + "\"\nwire = \"systemone\"\n" +
+		"[tiers.fast]\nmodel = \"clef-flash\"\n" +
+		"[cache]\nenabled = true\ndir = \"" + filepath.ToSlash(cacheDir) + "\"\nttl = \"1h\"\nmax_bytes = 1048576\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) (string, error) {
+		cmd := NewRootCmd()
+		var out, errBuf bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs(append([]string{"--config", cfgPath}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	// Record ask and rerank.
+	if _, err := run("ask", "--state", "release check", "--noul", "ok=Safe?", "--record", cassettePath); err != nil {
+		t.Fatalf("ask --record failed: %v", err)
+	}
+	if _, err := run("rerank", "--query", "release", "--doc", "doc1", "--record", cassettePath); err != nil {
+		t.Fatalf("rerank --record failed: %v", err)
+	}
+	if upstreamCalls != 2 {
+		t.Fatalf("expected 2 upstream calls during record, got %d", upstreamCalls)
+	}
+
+	// Conflicting flags must fail.
+	if _, err := run("ask", "--state", "release check", "--noul", "ok=Safe?", "--record", cassettePath, "--replay", cassettePath); err == nil {
+		t.Fatal("expected error combining --record and --replay")
+	}
+
+	// Cache check while upstream is still alive: call 1 populates cache, call 2 hits cache, --no-cache forces call 3.
+	out1, err := run("ask", "--state", "cache check", "--noul", "ok=Safe?", "--json")
+	if err != nil || upstreamCalls != 3 || strings.Contains(out1, `"cache_hit": true`) {
+		t.Fatalf("expected cache miss populating cache, calls=%d err=%v out=%s", upstreamCalls, err, out1)
+	}
+	out2, err := run("ask", "--state", "cache check", "--noul", "ok=Safe?", "--json")
+	if err != nil || upstreamCalls != 3 || !strings.Contains(out2, `"cache_hit": true`) {
+		t.Fatalf("expected cache hit with no upstream call, calls=%d err=%v out=%s", upstreamCalls, err, out2)
+	}
+	out3, err := run("ask", "--state", "cache check", "--noul", "ok=Safe?", "--no-cache", "--json")
+	if err != nil || upstreamCalls != 4 || strings.Contains(out3, `"cache_hit": true`) {
+		t.Fatalf("expected --no-cache bypass, calls=%d err=%v out=%s", upstreamCalls, err, out3)
+	}
+
+	// Shut down server cleanly and verify offline replay honors varying --min-confidence thresholds.
+	upstream.Close()
+
+	// p = 0.85 -> confidence = 0.70. At min-confidence 0.50 -> uncertain=false (exit 0).
+	if _, err := run("ask", "--state", "release check", "--noul", "ok=Safe?", "--replay", cassettePath, "--min-confidence", "0.50", "--fail-uncertain"); err != nil {
+		t.Fatalf("expected replay pass at min-confidence 0.50, got %v", err)
+	}
+	// At min-confidence 0.99 -> uncertain=true -> --fail-uncertain exits 2 offline!
+	_, err = run("ask", "--state", "release check", "--noul", "ok=Safe?", "--replay", cassettePath, "--min-confidence", "0.99", "--fail-uncertain")
+	var exitErr *ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 2 {
+		t.Fatalf("expected ExitError(2) on replayed min-confidence 0.99, got %v", err)
+	}
+	// Rerank replay also works offline.
+	rrOut, err := run("rerank", "--query", "release", "--doc", "doc1", "--replay", cassettePath)
+	if err != nil || !strings.Contains(rrOut, "0.9400") {
+		t.Fatalf("expected rerank replay hit offline, err=%v out=%s", err, rrOut)
+	}
+}

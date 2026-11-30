@@ -32,6 +32,8 @@ const (
 	DefaultJWKSCacheTTL             = 15 * time.Minute
 	DefaultIntrospectionCacheTTL    = 30 * time.Second
 	DefaultIntrospectionAuthMethod  = "client_secret_basic"
+	DefaultCacheTTL                 = 24 * time.Hour
+	DefaultCacheMaxBytes            = int64(256 << 20) // 256 MiB
 )
 
 // TierOrder defines canonical display and enum ordering for semantic tiers.
@@ -71,6 +73,14 @@ type TierConfig struct {
 	MinConfidence     *float64 `toml:"min_confidence"`
 	EscalateTo        string   `toml:"escalate_to"`
 	EscalateMinMargin *float64 `toml:"escalate_min_margin"`
+}
+
+// CacheConfig configures opt-in local content-addressed caching for wire responses.
+type CacheConfig struct {
+	Enabled  bool     `toml:"enabled"`
+	Dir      string   `toml:"dir"`
+	TTL      Duration `toml:"ttl"`
+	MaxBytes int64    `toml:"max_bytes"`
 }
 
 // AuthConfig configures optional OAuth 2.1 resource server auth and caller upstream key pass-through.
@@ -151,7 +161,11 @@ type Config struct {
 	ServerTokenEnv           string                `toml:"server_token_env"`
 	ServerTokenFile          string                `toml:"server_token_file"`
 	Auth                     AuthConfig            `toml:"auth"`
+	Cache                    CacheConfig           `toml:"cache"`
 	ModelOverride            string                `toml:"-"`
+	RecordPath               string                `toml:"-"`
+	ReplayPath               string                `toml:"-"`
+	NoCache                  bool                  `toml:"-"`
 	Tiers                    map[string]TierConfig `toml:"tiers"`
 }
 
@@ -195,6 +209,10 @@ func Default() Config {
 			ClockSkew:               Duration{Duration: DefaultAuthClockSkew},
 			JWKSCacheTTL:            Duration{Duration: DefaultJWKSCacheTTL},
 			IntrospectionCacheTTL:   Duration{Duration: DefaultIntrospectionCacheTTL},
+		},
+		Cache: CacheConfig{
+			TTL:      Duration{Duration: DefaultCacheTTL},
+			MaxBytes: DefaultCacheMaxBytes,
 		},
 		Tiers: make(map[string]TierConfig),
 	}
@@ -464,7 +482,43 @@ func applyEnv(cfg *Config) error {
 		tc.EscalateMinMargin = &f
 		cfg.Tiers["fast"] = tc
 	}
+	if err := applyWireStorageEnv(cfg); err != nil {
+		return err
+	}
 
+	return nil
+}
+
+func applyWireStorageEnv(cfg *Config) error {
+	if v, ok := os.LookupEnv("WHAT_IF_RECORD"); ok && strings.TrimSpace(v) != "" {
+		cfg.RecordPath = strings.TrimSpace(v)
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_REPLAY"); ok && strings.TrimSpace(v) != "" {
+		cfg.ReplayPath = strings.TrimSpace(v)
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_CACHE_ENABLED"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_CACHE_ENABLED %q: %w", v, err)
+		}
+		cfg.Cache.Enabled = b
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_CACHE_DIR"); ok && strings.TrimSpace(v) != "" {
+		cfg.Cache.Dir = strings.TrimSpace(v)
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_CACHE_TTL"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_CACHE_TTL %q: %w", v, err)
+		}
+		if d <= 0 {
+			return fmt.Errorf("WHAT_IF_CACHE_TTL must be > 0, got %s", d)
+		}
+		cfg.Cache.TTL = Duration{Duration: d}
+	}
+	if err := setPositiveIntEnv(&cfg.Cache.MaxBytes, "WHAT_IF_CACHE_MAX_BYTES"); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -716,6 +770,24 @@ func (c *Config) Validate() error {
 
 	if err := c.Auth.validate(); err != nil {
 		return err
+	}
+	c.RecordPath = strings.TrimSpace(c.RecordPath)
+	c.ReplayPath = strings.TrimSpace(c.ReplayPath)
+	if c.RecordPath != "" && c.ReplayPath != "" {
+		return errors.New("cannot combine record and replay modes (WHAT_IF_RECORD/--record and WHAT_IF_REPLAY/--replay)")
+	}
+	c.Cache.Dir = strings.TrimSpace(c.Cache.Dir)
+	if c.Cache.TTL.Duration < 0 {
+		return fmt.Errorf("cache.ttl must be >= 0, got %s", c.Cache.TTL.Duration)
+	}
+	if c.Cache.TTL.Duration == 0 {
+		c.Cache.TTL = Duration{Duration: DefaultCacheTTL}
+	}
+	if c.Cache.MaxBytes < 0 {
+		return fmt.Errorf("cache.max_bytes must be >= 0, got %d", c.Cache.MaxBytes)
+	}
+	if c.Cache.MaxBytes == 0 {
+		c.Cache.MaxBytes = DefaultCacheMaxBytes
 	}
 	return nil
 }
@@ -1117,6 +1189,14 @@ func (c Config) Redacted() map[string]any {
 		tiers[name] = tierView
 	}
 
+	vcrMode := "off"
+	switch {
+	case c.RecordPath != "":
+		vcrMode = "record"
+	case c.ReplayPath != "":
+		vcrMode = "replay"
+	}
+
 	return map[string]any{
 		"config_path":                  c.ConfigPath,
 		"base_url":                     c.BaseURL,
@@ -1145,6 +1225,13 @@ func (c Config) Redacted() map[string]any {
 		"timeout":                      c.Timeout.String(),
 		"ffmpeg_path":                  c.FFmpegPath,
 		"server_token_set":             c.ServerToken != "",
+		"vcr_mode":                     vcrMode,
+		"cache": map[string]any{
+			"enabled":   c.Cache.Enabled && !c.NoCache,
+			"dir_set":   strings.TrimSpace(c.Cache.Dir) != "",
+			"ttl":       c.Cache.TTL.String(),
+			"max_bytes": c.Cache.MaxBytes,
+		},
 		"auth": map[string]any{
 			"oauth_enabled":             c.Auth.OAuthEnabled(),
 			"resource":                  c.Auth.Resource,

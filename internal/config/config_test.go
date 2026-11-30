@@ -638,3 +638,78 @@ model = "clef-27b"
 		}
 	}
 }
+
+func TestCacheAndVCRConfigPrecedenceAndValidation(t *testing.T) {
+	clearWhatIfEnv(t)
+
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "wire-cache")
+	tomlPath := filepath.Join(dir, "cache.toml")
+	tomlData := `
+base_url = "http://127.0.0.1:7700"
+
+[cache]
+enabled = true
+dir = "` + filepath.ToSlash(cacheDir) + `"
+ttl = "12h"
+max_bytes = 4096
+`
+	if err := os.WriteFile(tomlPath, []byte(tomlData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load cache TOML: %v", err)
+	}
+	if !cfg.Cache.Enabled || cfg.Cache.TTL.Duration != 12*time.Hour || cfg.Cache.MaxBytes != 4096 || cfg.Cache.Dir != filepath.ToSlash(cacheDir) {
+		t.Fatalf("unexpected CacheConfig from TOML: %+v", cfg.Cache)
+	}
+	red := cfg.Redacted()
+	if red["vcr_mode"] != "off" {
+		t.Fatalf("expected vcr_mode=off, got %v", red["vcr_mode"])
+	}
+	cacheView := red["cache"].(map[string]any)
+	if cacheView["enabled"] != true || cacheView["dir_set"] != true || cacheView["max_bytes"] != int64(4096) {
+		t.Fatalf("unexpected Redacted().cache: %+v", cacheView)
+	}
+	redRaw, _ := json.Marshal(red)
+	if strings.Contains(string(redRaw), filepath.ToSlash(cacheDir)) {
+		t.Fatalf("Redacted() should not expose literal cache directory path: %s", redRaw)
+	}
+
+	// Env overrides for cache and VCR record/replay.
+	t.Setenv("WHAT_IF_CACHE_ENABLED", "false")
+	t.Setenv("WHAT_IF_CACHE_TTL", "2h")
+	t.Setenv("WHAT_IF_CACHE_MAX_BYTES", "8192")
+	t.Setenv("WHAT_IF_RECORD", filepath.Join(dir, "cassette.jsonl"))
+	envCfg, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load cache env overrides: %v", err)
+	}
+	if envCfg.Cache.Enabled || envCfg.Cache.TTL.Duration != 2*time.Hour || envCfg.Cache.MaxBytes != 8192 {
+		t.Fatalf("unexpected CacheConfig after env: %+v", envCfg.Cache)
+	}
+	if envCfg.Redacted()["vcr_mode"] != "record" {
+		t.Fatalf("expected vcr_mode=record, got %v", envCfg.Redacted()["vcr_mode"])
+	}
+
+	// Conflict between WHAT_IF_RECORD and WHAT_IF_REPLAY must fail validation.
+	t.Setenv("WHAT_IF_REPLAY", filepath.Join(dir, "other.jsonl"))
+	if _, err := Load(tomlPath); err == nil {
+		t.Fatal("expected error combining WHAT_IF_RECORD and WHAT_IF_REPLAY")
+	}
+
+	// Invalid cache TTL/max_bytes must error.
+	clearWhatIfEnv(t)
+	for _, mod := range []func(*Config){
+		func(c *Config) { c.Cache.TTL = Duration{Duration: -1 * time.Second} },
+		func(c *Config) { c.Cache.MaxBytes = -10 },
+	} {
+		c := Default()
+		mod(&c)
+		if err := c.Validate(); err == nil {
+			t.Fatalf("expected validation error for cache config %+v", c.Cache)
+		}
+	}
+}
