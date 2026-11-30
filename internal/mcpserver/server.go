@@ -169,7 +169,7 @@ func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
 		if err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
-		if err := rejectUnknownKeys(raw, "base_state", "scenarios", "questions", "model", "min_confidence", "escalate"); err != nil {
+		if err := rejectUnknownKeys(raw, "base_state", "include_baseline", "scenarios", "questions", "model", "min_confidence", "escalate"); err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
 
@@ -178,6 +178,11 @@ func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
 			wr.HasBaseState = true
 			if err := json.Unmarshal(v, &wr.BaseState); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid base_state: %w", err)), nil
+			}
+		}
+		if v, ok := raw["include_baseline"]; ok {
+			if err := json.Unmarshal(v, &wr.IncludeBaseline); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid include_baseline: %w", err)), nil
 			}
 		}
 		if v, ok := raw["scenarios"]; ok {
@@ -483,6 +488,10 @@ func buildWhatIfSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
 		"properties": map[string]any{
 			"base_state": map[string]any{
 				"description": "Optional shared baseline JSON state before per-scenario patches.",
+			},
+			"include_baseline": map[string]any{
+				"type":        "boolean",
+				"description": "Evaluate base_state as a baseline anchor for signed deltas_vs_base, flips_vs_base, and sensitivity ranking (defaults to true when base_state and at least one scenario patch are present).",
 			},
 			"scenarios": map[string]any{
 				"type":          "object",

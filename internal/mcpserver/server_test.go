@@ -1101,4 +1101,32 @@ func TestMCPDecideEscalateOverride(t *testing.T) {
 	if accCalls != 1 || doc.Tier != "accurate" || !doc.Meta.Escalated || doc.Meta.InitialTier != "fast" || doc.Answers["q"].EscalatedFrom != "fast" || doc.Answers["q"].Uncertain {
 		t.Fatalf("unexpected MCP escalation response: accCalls=%d doc=%+v", accCalls, doc)
 	}
+
+	// what_if with patched base_state exposes baseline, deltas_vs_base, flips_vs_base, and sensitivity.
+	wiRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "what_if",
+		Arguments: map[string]any{
+			"base_state": map[string]any{"status": "base"},
+			"scenarios": map[string]any{
+				"same":  map[string]any{"patch": map[string]any{"note": "a"}},
+				"risky": map[string]any{"patch": map[string]any{"note": "b"}},
+			},
+			"questions": map[string]any{"q": map[string]any{"type": "noul", "instructions": "Safe?"}},
+		},
+	})
+	if err != nil || wiRes.IsError {
+		t.Fatalf("what_if failed: err=%v text=%s", err, toolText(wiRes))
+	}
+	var wiDoc struct {
+		Baseline    map[string]any   `json:"baseline"`
+		Sensitivity []map[string]any `json:"sensitivity"`
+		Comparison  map[string]struct {
+			BaselineValue *float64           `json:"baseline_value"`
+			DeltasVsBase  map[string]float64 `json:"deltas_vs_base"`
+		} `json:"comparison"`
+	}
+	mustDecodeToolJSON(t, wiRes, &wiDoc)
+	if wiDoc.Baseline == nil || len(wiDoc.Sensitivity) != 2 || wiDoc.Comparison["q"].BaselineValue == nil || len(wiDoc.Comparison["q"].DeltasVsBase) != 2 {
+		t.Fatalf("expected baseline, sensitivity, and deltas_vs_base on what_if: %s", toolText(wiRes))
+	}
 }

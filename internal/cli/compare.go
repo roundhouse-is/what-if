@@ -14,6 +14,8 @@ import (
 
 func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 	var baseStateSpec string
+	var includeBaseline bool
+	var noBaseline bool
 	var scenarioSpecs []string
 	var qf questionFlags
 	var ef escalateFlags
@@ -26,6 +28,9 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 		Short: "Compare 2 to 16 counterfactual scenarios",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if includeBaseline && noBaseline {
+				return errors.New("cannot combine --include-baseline and --no-baseline")
+			}
 			svc, err := loadService(flags)
 			if err != nil {
 				return err
@@ -55,6 +60,13 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 				Model:        flags.Model,
 				Escalate:     escOpt,
 			}
+			if includeBaseline {
+				v := true
+				req.IncludeBaseline = &v
+			} else if noBaseline {
+				v := false
+				req.IncludeBaseline = &v
+			}
 			if cmd.Flags().Changed("min-confidence") {
 				req.MinConfidence = &minConf
 			}
@@ -81,6 +93,8 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 
 	f := cmd.Flags()
 	f.StringVar(&baseStateSpec, "base-state", "", "Shared baseline state string, JSON, @filepath, or '-' for stdin")
+	f.BoolVar(&includeBaseline, "include-baseline", false, "Force evaluating base_state as a baseline anchor")
+	f.BoolVar(&noBaseline, "no-baseline", false, "Skip evaluating base_state as a baseline anchor")
 	f.StringArrayVar(&scenarioSpecs, "scenario", nil, "Candidate scenario: name=@file or name=value (repeatable, 2..16)")
 	addQuestionFlags(cmd, &qf)
 	addEscalateFlags(cmd, &ef)
@@ -160,10 +174,21 @@ func renderCompareTable(cmd *cobra.Command, res decide.WhatIfResult) {
 		c := e.Value
 		switch c.Type {
 		case "choice":
+			flipSet := make(map[string]bool, len(c.FlipsVsBase))
+			for _, name := range c.FlipsVsBase {
+				flipSet[name] = true
+			}
 			picks := make([]string, 0)
+			if c.BaselinePick != "" {
+				picks = append(picks, "BASE="+c.BaselinePick)
+			}
 			if c.Picks != nil {
 				for _, pe := range c.Picks.Entries {
-					picks = append(picks, pe.Key+"="+pe.Value)
+					lbl := pe.Key + "=" + pe.Value
+					if flipSet[pe.Key] {
+						lbl += "[FLIP]"
+					}
+					picks = append(picks, lbl)
 				}
 			}
 			flipped := false
@@ -176,14 +201,44 @@ func renderCompareTable(cmd *cobra.Command, res decide.WhatIfResult) {
 			}
 			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\tflipped=%t %s\n", e.Key, c.Type, strings.Join(picks, ", "), flipped, margin)
 		default:
-			delta := "-"
-			if c.MaxDelta != nil {
-				delta = fmt.Sprintf("max_delta=%.3f", *c.MaxDelta)
+			summary := fmt.Sprintf("rank=[%s]", strings.Join(c.Ranking, " > "))
+			if c.BaselineValue != nil {
+				summary = fmt.Sprintf("base=%.3f  %s", *c.BaselineValue, summary)
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\trank=[%s]\t%s\n", e.Key, c.Type, strings.Join(c.Ranking, " > "), delta)
+			detailParts := make([]string, 0, 3)
+			if c.MaxDelta != nil {
+				detailParts = append(detailParts, fmt.Sprintf("max_delta=%.3f", *c.MaxDelta))
+			} else {
+				detailParts = append(detailParts, "-")
+			}
+			if c.DeltasVsBase != nil && c.DeltasVsBase.Len() > 0 {
+				var ds []string
+				for _, de := range c.DeltasVsBase.Entries {
+					ds = append(ds, fmt.Sprintf("%s=%+.3f", de.Key, de.Value))
+				}
+				detailParts = append(detailParts, "delta=["+strings.Join(ds, ", ")+"]")
+			}
+			if len(c.FlipsVsBase) > 0 {
+				detailParts = append(detailParts, "flips=["+strings.Join(c.FlipsVsBase, ",")+"]")
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Key, c.Type, summary, strings.Join(detailParts, " "))
 		}
 	}
 	_ = tw.Flush()
+
+	if len(res.Sensitivity) > 0 {
+		_, _ = fmt.Fprintln(out)
+		stw := newTabWriter(out)
+		_, _ = fmt.Fprintln(stw, "SENSITIVITY\tMAX_LEVERAGE\tMEAN_LEVERAGE\tFLIPS")
+		for _, s := range res.Sensitivity {
+			flips := fmt.Sprintf("%d", s.FlipCount)
+			if len(s.FlippedQs) > 0 {
+				flips = fmt.Sprintf("%d (%s)", s.FlipCount, strings.Join(s.FlippedQs, ","))
+			}
+			_, _ = fmt.Fprintf(stw, "%s\t%.3f\t%.3f\t%s\n", s.Scenario, s.MaxLeverage, s.MeanLeverage, flips)
+		}
+		_ = stw.Flush()
+	}
 }
 
 func anyUncertainScenario(res decide.WhatIfResult) bool {

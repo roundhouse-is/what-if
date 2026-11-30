@@ -360,9 +360,71 @@ func TestCLIRerankStructuredDocsAndTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compare failed: %v", err)
 	}
-	for _, want := range []string{"model=clef-flash", "tier=fast", "tokens=36", "latency="} {
+	for _, want := range []string{"model=clef-flash", "tier=fast", "tokens=54", "latency=", "SENSITIVITY"} {
 		if !strings.Contains(cmpText, want) {
 			t.Fatalf("expected %q in compare table output:\n%s", want, cmpText)
+		}
+	}
+
+	cmpNoBase, err := run("compare", "--base-state", `{"x":1}`, "--no-baseline", "--scenario", `a={"patch":{"x":1}}`, "--scenario", `b={"patch":{"x":2}}`, "--noul", "ok=OK?")
+	if err != nil {
+		t.Fatalf("compare --no-baseline failed: %v", err)
+	}
+	if !strings.Contains(cmpNoBase, "tokens=36") || strings.Contains(cmpNoBase, "SENSITIVITY") {
+		t.Fatalf("expected tokens=36 and no SENSITIVITY with --no-baseline:\n%s", cmpNoBase)
+	}
+
+	// Verify compare table prints BASE, signed deltas, [FLIP], and SENSITIVITY when choice flips vs baseline.
+	flipSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string         `json:"model"`
+			State map[string]any `json:"state"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mode, _ := req.State["mode"].(string)
+		p := 0.85
+		pick := "pass"
+		probs := map[string]float64{"pass": 0.90, "fail": 0.10}
+		if mode == "broken" {
+			p = 0.15
+			pick = "fail"
+			probs = map[string]float64{"pass": 0.15, "fail": 0.85}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": req.Model,
+			"answers": map[string]any{
+				"ok":      map[string]any{"type": "noul", "noul": p},
+				"verdict": map[string]any{"type": "choice", "choice": pick, "confidence": 0.85, "probabilities": probs},
+			},
+			"usage": map[string]int64{"input_tokens": 10, "output_tokens": 0},
+		})
+	}))
+	defer flipSrv.Close()
+
+	flipCfgPath := filepath.Join(dir, "flip.toml")
+	flipCfg := "base_url = \"" + flipSrv.URL + "\"\nwire = \"systemone\"\n[tiers.fast]\nmodel = \"clef-flash\"\n"
+	if err := os.WriteFile(flipCfgPath, []byte(flipCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flipCmd := NewRootCmd()
+	var flipOut, flipErr bytes.Buffer
+	flipCmd.SetOut(&flipOut)
+	flipCmd.SetErr(&flipErr)
+	flipCmd.SetArgs([]string{
+		"--config", flipCfgPath, "compare",
+		"--base-state", `{"mode":"good"}`,
+		"--scenario", `a={"patch":{"mode":"good"}}`,
+		"--scenario", `b={"patch":{"mode":"broken"}}`,
+		"--noul", "ok=OK?",
+		"--choice", "verdict=Outcome|pass:Safe,fail:Broken",
+	})
+	if err := flipCmd.Execute(); err != nil {
+		t.Fatalf("compare flip table failed: %v", err)
+	}
+	for _, want := range []string{"base=0.850", "b=-0.700", "flips=[b]", "BASE=pass", "b=fail[FLIP]", "SENSITIVITY", "MAX_LEVERAGE"} {
+		if !strings.Contains(flipOut.String(), want) {
+			t.Fatalf("expected %q in compare flip table:\n%s", want, flipOut.String())
 		}
 	}
 }

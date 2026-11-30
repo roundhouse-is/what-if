@@ -70,13 +70,14 @@ func (s *ScenarioInput) UnmarshalJSON(data []byte) error {
 
 // WhatIfRequest compares 2 to 16 scenarios against one shared question rubric.
 type WhatIfRequest struct {
-	BaseState     any
-	HasBaseState  bool
-	Scenarios     *wire.OrderedMap[ScenarioInput]
-	Questions     *wire.OrderedMap[wire.Question]
-	Model         string
-	MinConfidence *float64
-	Escalate      *bool
+	BaseState       any
+	HasBaseState    bool
+	IncludeBaseline *bool
+	Scenarios       *wire.OrderedMap[ScenarioInput]
+	Questions       *wire.OrderedMap[wire.Question]
+	Model           string
+	MinConfidence   *float64
+	Escalate        *bool
 }
 
 // ScenarioResult holds the evaluated decision output for one scenario.
@@ -92,14 +93,27 @@ type ScenarioResult struct {
 
 // QuestionComparison summarizes cross-scenario divergence for one question.
 type QuestionComparison struct {
-	Type      string                   `json:"type"`
-	Min       *float64                 `json:"min,omitempty"`
-	Max       *float64                 `json:"max,omitempty"`
-	MaxDelta  *float64                 `json:"max_delta,omitempty"`
-	Ranking   []string                 `json:"ranking,omitempty"`
-	Picks     *wire.OrderedMap[string] `json:"picks,omitempty"`
-	Flipped   *bool                    `json:"flipped,omitempty"`
-	MinMargin *float64                 `json:"min_margin,omitempty"`
+	Type          string                    `json:"type"`
+	Min           *float64                  `json:"min,omitempty"`
+	Max           *float64                  `json:"max,omitempty"`
+	MaxDelta      *float64                  `json:"max_delta,omitempty"`
+	Ranking       []string                  `json:"ranking,omitempty"`
+	Picks         *wire.OrderedMap[string]  `json:"picks,omitempty"`
+	Flipped       *bool                     `json:"flipped,omitempty"`
+	MinMargin     *float64                  `json:"min_margin,omitempty"`
+	BaselineValue *float64                  `json:"baseline_value,omitempty"`
+	BaselinePick  string                    `json:"baseline_pick,omitempty"`
+	DeltasVsBase  *wire.OrderedMap[float64] `json:"deltas_vs_base,omitempty"`
+	FlipsVsBase   []string                  `json:"flips_vs_base,omitempty"`
+}
+
+// ScenarioSensitivity ranks how strongly one scenario shifts answers relative to baseline.
+type ScenarioSensitivity struct {
+	Scenario     string   `json:"scenario"`
+	MaxLeverage  float64  `json:"max_leverage"`
+	MeanLeverage float64  `json:"mean_leverage"`
+	FlipCount    int      `json:"flip_count"`
+	FlippedQs    []string `json:"flipped_questions,omitempty"`
 }
 
 // WhatIfMeta holds aggregate run metadata for a what_if matrix call.
@@ -110,12 +124,14 @@ type WhatIfMeta struct {
 
 // WhatIfResult is the structured counterfactual comparison output.
 type WhatIfResult struct {
-	Model      string                               `json:"model"`
-	Tier       string                               `json:"tier,omitempty"`
-	Scenarios  *wire.OrderedMap[ScenarioResult]     `json:"scenarios"`
-	Comparison *wire.OrderedMap[QuestionComparison] `json:"comparison"`
-	Usage      wire.Usage                           `json:"usage"`
-	Meta       WhatIfMeta                           `json:"meta"`
+	Model       string                               `json:"model"`
+	Tier        string                               `json:"tier,omitempty"`
+	Baseline    *ScenarioResult                      `json:"baseline,omitempty"`
+	Scenarios   *wire.OrderedMap[ScenarioResult]     `json:"scenarios"`
+	Comparison  *wire.OrderedMap[QuestionComparison] `json:"comparison"`
+	Sensitivity []ScenarioSensitivity                `json:"sensitivity,omitempty"`
+	Usage       wire.Usage                           `json:"usage"`
+	Meta        WhatIfMeta                           `json:"meta"`
 }
 
 // WhatIf evaluates 2 to 16 scenarios in bounded parallel and builds delta/flip comparisons.
@@ -131,17 +147,61 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 		return WhatIfResult{}, fmt.Errorf("what_if requires %d to %d scenarios, got %d", MinWhatIfScenarios, MaxWhatIfScenarios, n)
 	}
 
+	evalBaseline := false
+	if req.IncludeBaseline != nil {
+		if *req.IncludeBaseline && (!req.HasBaseState || req.BaseState == nil) {
+			return WhatIfResult{}, errors.New("include_baseline=true requires a non-null base_state")
+		}
+		evalBaseline = *req.IncludeBaseline
+	} else if req.HasBaseState && req.BaseState != nil && anyScenarioHasPatch(req.Scenarios) {
+		evalBaseline = true
+	}
+
 	started := time.Now()
 	n := req.Scenarios.Len()
 	results := make([]ScenarioResult, n)
 	errs := make([]error, n)
+	var baseResult *ScenarioResult
+	var baseErr error
 
-	maxPar := min(s.Cfg.MaxParallel, n)
+	totalJobs := n
+	if evalBaseline {
+		totalJobs++
+	}
+	maxPar := min(s.Cfg.MaxParallel, totalJobs)
 	if maxPar < 1 {
 		maxPar = 1
 	}
 	sem := make(chan struct{}, maxPar)
 	var wg sync.WaitGroup
+
+	if evalBaseline {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				baseErr = ctx.Err()
+				return
+			}
+			res, err := s.decideSingle(ctx, DecideRequest{
+				State:         cloneJSON(req.BaseState),
+				HasState:      true,
+				Questions:     req.Questions,
+				Model:         req.Model,
+				MinConfidence: req.MinConfidence,
+				Escalate:      req.Escalate,
+			})
+			if err != nil {
+				baseErr = fmt.Errorf("baseline: %w", err)
+				return
+			}
+			sr := toScenarioResult(res)
+			baseResult = &sr
+		}()
+	}
 
 	for i, entry := range req.Scenarios.Entries {
 		wg.Add(1)
@@ -177,27 +237,14 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 				errs[idx] = fmt.Errorf("scenario %q: %w", key, err)
 				return
 			}
-			uncertainCount := 0
-			if res.Answers != nil {
-				for _, a := range res.Answers.Entries {
-					if a.Value.Uncertain {
-						uncertainCount++
-					}
-				}
-			}
-			results[idx] = ScenarioResult{
-				Model:          res.Model,
-				Tier:           res.Tier,
-				Calibrated:     res.Calibrated,
-				UncertainCount: uncertainCount,
-				Answers:        res.Answers,
-				Usage:          res.Usage,
-				Warnings:       res.Meta.Warnings,
-			}
+			results[idx] = toScenarioResult(res)
 		}(i, entry.Key, entry.Value)
 	}
 	wg.Wait()
 
+	if baseErr != nil {
+		return WhatIfResult{}, baseErr
+	}
 	for _, err := range errs {
 		if err != nil {
 			return WhatIfResult{}, err
@@ -206,8 +253,15 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 
 	outScenarios := wire.NewOrderedMap[ScenarioResult]()
 	var totalUsage wire.Usage
-	models := make([]string, 0, n)
-	tiers := make([]string, 0, n)
+	models := make([]string, 0, n+1)
+	tiers := make([]string, 0, n+1)
+	if baseResult != nil {
+		totalUsage.InputTokens += baseResult.Usage.InputTokens
+		totalUsage.OutputTokens += baseResult.Usage.OutputTokens
+		totalUsage.TotalTokens += baseResult.Usage.TotalTokens
+		models = appendUniqueNonEmpty(models, baseResult.Model)
+		tiers = appendUniqueNonEmpty(tiers, baseResult.Tier)
+	}
 	for i, entry := range req.Scenarios.Entries {
 		outScenarios.Set(entry.Key, results[i])
 		totalUsage.InputTokens += results[i].Usage.InputTokens
@@ -218,19 +272,54 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 	}
 	totalUsage = totalUsage.Normalized()
 
-	comp := buildComparison(req.Questions, outScenarios)
+	comp := buildComparison(req.Questions, outScenarios, baseResult)
+	sens := buildSensitivity(req.Questions, outScenarios, baseResult)
 	latency := float64(time.Since(started).Microseconds()) / 1000.0
 	return WhatIfResult{
-		Model:      strings.Join(models, ","),
-		Tier:       strings.Join(tiers, ","),
-		Scenarios:  outScenarios,
-		Comparison: comp,
-		Usage:      totalUsage,
+		Model:       strings.Join(models, ","),
+		Tier:        strings.Join(tiers, ","),
+		Baseline:    baseResult,
+		Scenarios:   outScenarios,
+		Comparison:  comp,
+		Sensitivity: sens,
+		Usage:       totalUsage,
 		Meta: WhatIfMeta{
 			ScenarioCount: n,
 			LatencyMS:     math.Round(latency*100) / 100,
 		},
 	}, nil
+}
+
+func anyScenarioHasPatch(scenarios *wire.OrderedMap[ScenarioInput]) bool {
+	if scenarios == nil {
+		return false
+	}
+	for _, e := range scenarios.Entries {
+		if e.Value.HasPatch {
+			return true
+		}
+	}
+	return false
+}
+
+func toScenarioResult(res DecideResult) ScenarioResult {
+	uncertainCount := 0
+	if res.Answers != nil {
+		for _, a := range res.Answers.Entries {
+			if a.Value.Uncertain {
+				uncertainCount++
+			}
+		}
+	}
+	return ScenarioResult{
+		Model:          res.Model,
+		Tier:           res.Tier,
+		Calibrated:     res.Calibrated,
+		UncertainCount: uncertainCount,
+		Answers:        res.Answers,
+		Usage:          res.Usage,
+		Warnings:       res.Meta.Warnings,
+	}
 }
 
 func appendUniqueNonEmpty(dst []string, val string) []string {
@@ -309,7 +398,7 @@ func cloneJSON(v any) any {
 	}
 }
 
-func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.OrderedMap[ScenarioResult]) *wire.OrderedMap[QuestionComparison] {
+func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.OrderedMap[ScenarioResult], baseline *ScenarioResult) *wire.OrderedMap[QuestionComparison] {
 	comp := wire.NewOrderedMap[QuestionComparison]()
 	if qs == nil || scenarios == nil {
 		return comp
@@ -320,6 +409,12 @@ func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordered
 		qType := qEntry.Value.Type
 		qc := QuestionComparison{Type: qType}
 
+		var baseAns EnrichedAnswer
+		var hasBase bool
+		if baseline != nil && baseline.Answers != nil {
+			baseAns, hasBase = baseline.Answers.Get(qid)
+		}
+
 		switch qType {
 		case "noul", "score":
 			type scored struct {
@@ -327,6 +422,22 @@ func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordered
 				val  float64
 			}
 			var vals []scored
+			deltas := wire.NewOrderedMap[float64]()
+			var flips []string
+
+			var rawBaseVal *float64
+			if hasBase {
+				if qType == "noul" && baseAns.Noul != nil {
+					rawBaseVal = baseAns.Noul
+					bv := round6(*baseAns.Noul)
+					qc.BaselineValue = &bv
+				} else if qType == "score" && baseAns.Score != nil {
+					rawBaseVal = baseAns.Score
+					bv := round6(*baseAns.Score)
+					qc.BaselineValue = &bv
+				}
+			}
+
 			for _, scEntry := range scenarios.Entries {
 				ans, ok := scEntry.Value.Answers.Get(qid)
 				if !ok {
@@ -340,7 +451,21 @@ func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordered
 				}
 				if vPtr != nil {
 					vals = append(vals, scored{name: scEntry.Key, val: *vPtr})
+					if rawBaseVal != nil {
+						deltas.Set(scEntry.Key, round6(*vPtr-*rawBaseVal))
+					}
 				}
+				if qType == "noul" && hasBase && baseAns.Noul != nil && ans.Noul != nil {
+					if !baseAns.Uncertain && !ans.Uncertain && ((*ans.Noul >= 0.5) != (*baseAns.Noul >= 0.5)) {
+						flips = append(flips, scEntry.Key)
+					}
+				}
+			}
+			if deltas.Len() > 0 {
+				qc.DeltasVsBase = deltas
+			}
+			if len(flips) > 0 {
+				qc.FlipsVsBase = flips
 			}
 			if len(vals) > 0 {
 				minVal, maxVal := vals[0].val, vals[0].val
@@ -352,7 +477,7 @@ func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordered
 						maxVal = item.val
 					}
 				}
-				delta := math.Round((maxVal-minVal)*1e6) / 1e6
+				delta := round6(maxVal - minVal)
 				qc.Min = &minVal
 				qc.Max = &maxVal
 				qc.MaxDelta = &delta
@@ -370,7 +495,13 @@ func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordered
 		case "choice":
 			picks := wire.NewOrderedMap[string]()
 			distinct := make(map[string]struct{})
+			deltas := wire.NewOrderedMap[float64]()
+			var flips []string
 			var minMargin *float64
+
+			if hasBase {
+				qc.BaselinePick = baseAns.Choice
+			}
 			for _, scEntry := range scenarios.Entries {
 				ans, ok := scEntry.Value.Answers.Get(qid)
 				if !ok {
@@ -384,14 +515,147 @@ func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordered
 						minMargin = &m
 					}
 				}
+				if hasBase && !baseAns.Refused && !ans.Refused && baseAns.Choice != "" && ans.Choice != "" {
+					flippedBase := ans.Choice != baseAns.Choice
+					if flippedBase {
+						flips = append(flips, scEntry.Key)
+					}
+					deltas.Set(scEntry.Key, round6(choiceShift(baseAns, ans, flippedBase)))
+				}
 			}
 			flipped := len(distinct) > 1
 			qc.Picks = picks
 			qc.Flipped = &flipped
 			qc.MinMargin = minMargin
+			if deltas.Len() > 0 {
+				qc.DeltasVsBase = deltas
+			}
+			if len(flips) > 0 {
+				qc.FlipsVsBase = flips
+			}
 		}
 
 		comp.Set(qid, qc)
 	}
 	return comp
+}
+
+func buildSensitivity(qs *wire.OrderedMap[wire.Question], scenarios *wire.OrderedMap[ScenarioResult], baseline *ScenarioResult) []ScenarioSensitivity {
+	if baseline == nil || baseline.Answers == nil || qs == nil || qs.Len() == 0 || scenarios == nil || scenarios.Len() == 0 {
+		return nil
+	}
+
+	out := make([]ScenarioSensitivity, 0, scenarios.Len())
+	for _, scEntry := range scenarios.Entries {
+		var maxLev, sumLev float64
+		var compared int
+		var flippedQs []string
+
+		for _, qEntry := range qs.Entries {
+			qid := qEntry.Key
+			q := qEntry.Value
+			baseAns, okBase := baseline.Answers.Get(qid)
+			scAns, okSc := scEntry.Value.Answers.Get(qid)
+			if !okBase || !okSc {
+				continue
+			}
+
+			var lev float64
+			var valid bool
+			switch q.Type {
+			case "noul":
+				if baseAns.Noul != nil && scAns.Noul != nil {
+					lev = math.Abs(*scAns.Noul - *baseAns.Noul)
+					if lev > 1 {
+						lev = 1
+					}
+					valid = true
+					if !baseAns.Uncertain && !scAns.Uncertain && ((*scAns.Noul >= 0.5) != (*baseAns.Noul >= 0.5)) {
+						flippedQs = append(flippedQs, qid)
+					}
+				}
+			case "score":
+				if baseAns.Score != nil && scAns.Score != nil {
+					denom := float64(max(1, len(q.ScoreCriteria)-1))
+					lev = math.Abs(*scAns.Score-*baseAns.Score) / denom
+					if lev > 1 {
+						lev = 1
+					}
+					valid = true
+				}
+			case "choice":
+				if !baseAns.Refused && !scAns.Refused && baseAns.Choice != "" && scAns.Choice != "" {
+					flippedBase := scAns.Choice != baseAns.Choice
+					if flippedBase {
+						flippedQs = append(flippedQs, qid)
+					}
+					lev = choiceShift(baseAns, scAns, flippedBase)
+					valid = true
+				}
+			}
+			if !valid {
+				continue
+			}
+			compared++
+			sumLev += lev
+			if lev > maxLev {
+				maxLev = lev
+			}
+		}
+
+		meanLev := 0.0
+		if compared > 0 {
+			meanLev = sumLev / float64(compared)
+		}
+		out = append(out, ScenarioSensitivity{
+			Scenario:     scEntry.Key,
+			MaxLeverage:  round6(maxLev),
+			MeanLeverage: round6(meanLev),
+			FlipCount:    len(flippedQs),
+			FlippedQs:    flippedQs,
+		})
+	}
+
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].MaxLeverage != out[j].MaxLeverage {
+			return out[i].MaxLeverage > out[j].MaxLeverage
+		}
+		if out[i].MeanLeverage != out[j].MeanLeverage {
+			return out[i].MeanLeverage > out[j].MeanLeverage
+		}
+		return out[i].FlipCount > out[j].FlipCount
+	})
+	return out
+}
+
+func choiceShift(baseAns, scAns EnrichedAnswer, flippedBase bool) float64 {
+	if baseAns.Probabilities != nil && scAns.Probabilities != nil &&
+		baseAns.Probabilities.Len() > 0 && scAns.Probabilities.Len() > 0 {
+		sumAbs := 0.0
+		seen := make(map[string]struct{}, baseAns.Probabilities.Len()+scAns.Probabilities.Len())
+		for _, e := range baseAns.Probabilities.Entries {
+			seen[e.Key] = struct{}{}
+			pSc, _ := scAns.Probabilities.Get(e.Key)
+			sumAbs += math.Abs(pSc - e.Value)
+		}
+		for _, e := range scAns.Probabilities.Entries {
+			if _, ok := seen[e.Key]; ok {
+				continue
+			}
+			sumAbs += math.Abs(e.Value)
+		}
+		tvd := 0.5 * sumAbs
+		if tvd > 1 {
+			return 1
+		}
+		return tvd
+	}
+	if flippedBase {
+		return 1
+	}
+	return 0
+}
+
+func round6(v float64) float64 {
+	return math.Round(v*1e6) / 1e6
 }
