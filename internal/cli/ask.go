@@ -37,6 +37,9 @@ func newAskCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if len(qf.Span) > 0 {
+				svc.Cfg.EnableSpans = true
+			}
 			escOpt, err := ef.resolve()
 			if err != nil {
 				return err
@@ -73,6 +76,9 @@ func newAskCmd(flags *PersistentFlags) *cobra.Command {
 				}
 			} else {
 				renderAskTable(cmd, single)
+				if stateStr, ok := stateVal.(string); ok {
+					renderSpanHighlights(cmd.OutOrStdout(), stateStr, single.Answers, shouldUseColor(cmd.OutOrStdout()))
+				}
 			}
 
 			if failUncertain && hasUncertainAnswer(single) {

@@ -232,6 +232,7 @@ type questionFlags struct {
 	Noul          []string
 	Choice        []string
 	Score         []string
+	Span          []string
 	QuestionsFile string
 }
 
@@ -240,6 +241,7 @@ func addQuestionFlags(cmd *cobra.Command, qf *questionFlags) {
 	f.StringArrayVar(&qf.Noul, "noul", nil, "Yes/no question: id=instructions (repeatable)")
 	f.StringArrayVar(&qf.Choice, "choice", nil, "Choice question: id=instructions|opt1,opt2 (repeatable)")
 	f.StringArrayVar(&qf.Score, "score", nil, "Score question: id=instructions|low,mid,high (repeatable)")
+	f.StringArrayVar(&qf.Span, "span", nil, "Span question: id=instructions|label1[:desc],label2 (repeatable)")
 	f.StringVar(&qf.QuestionsFile, "questions-file", "", "JSON file mapping question IDs to schemas")
 }
 
@@ -271,23 +273,13 @@ func (qf questionFlags) build() (*wire.OrderedMap[wire.Question], error) {
 	}
 
 	for _, spec := range qf.Choice {
-		id, instr, list, err := splitOptionsSpec(spec)
+		id, instr, list, err := splitCriteriaSpec(spec, 2)
 		if err != nil {
 			return nil, fmt.Errorf("--choice %q: %w", spec, err)
 		}
-		crit := wire.NewOrderedMap[any]()
-		for _, opt := range list {
-			key, desc, hasDesc := strings.Cut(opt, ":")
-			key = strings.TrimSpace(key)
-			desc = strings.TrimSpace(desc)
-			if key == "" {
-				return nil, fmt.Errorf("--choice %q: empty option key", spec)
-			}
-			if hasDesc && desc != "" {
-				crit.Set(key, desc)
-			} else {
-				crit.Set(key, nil)
-			}
+		crit, err := parseKeyDescCriteria(list, "--choice", spec)
+		if err != nil {
+			return nil, err
 		}
 		qs.Set(id, wire.Question{
 			Type:           "choice",
@@ -297,7 +289,7 @@ func (qf questionFlags) build() (*wire.OrderedMap[wire.Question], error) {
 	}
 
 	for _, spec := range qf.Score {
-		id, instr, list, err := splitOptionsSpec(spec)
+		id, instr, list, err := splitCriteriaSpec(spec, 2)
 		if err != nil {
 			return nil, fmt.Errorf("--score %q: %w", spec, err)
 		}
@@ -308,7 +300,41 @@ func (qf questionFlags) build() (*wire.OrderedMap[wire.Question], error) {
 		})
 	}
 
+	for _, spec := range qf.Span {
+		id, instr, list, err := splitCriteriaSpec(spec, 1)
+		if err != nil {
+			return nil, fmt.Errorf("--span %q: %w", spec, err)
+		}
+		crit, err := parseKeyDescCriteria(list, "--span", spec)
+		if err != nil {
+			return nil, err
+		}
+		qs.Set(id, wire.Question{
+			Type:         "span",
+			Instructions: instr,
+			SpanCriteria: crit,
+		})
+	}
+
 	return qs, nil
+}
+
+func parseKeyDescCriteria(list []string, flagName, spec string) (*wire.OrderedMap[any], error) {
+	crit := wire.NewOrderedMap[any]()
+	for _, opt := range list {
+		key, desc, hasDesc := strings.Cut(opt, ":")
+		key = strings.TrimSpace(key)
+		desc = strings.TrimSpace(desc)
+		if key == "" {
+			return nil, fmt.Errorf("%s %q: empty option key", flagName, spec)
+		}
+		if hasDesc && desc != "" {
+			crit.Set(key, desc)
+		} else {
+			crit.Set(key, nil)
+		}
+	}
+	return crit, nil
 }
 
 func splitIDSpec(spec string) (string, string, error) {
@@ -321,7 +347,7 @@ func splitIDSpec(spec string) (string, string, error) {
 	return id, body, nil
 }
 
-func splitOptionsSpec(spec string) (string, string, []string, error) {
+func splitCriteriaSpec(spec string, minItems int) (string, string, []string, error) {
 	id, rest, err := splitIDSpec(spec)
 	if err != nil {
 		return "", "", nil, err
@@ -343,8 +369,8 @@ func splitOptionsSpec(spec string) (string, string, []string, error) {
 			opts = append(opts, p)
 		}
 	}
-	if len(opts) < 2 {
-		return "", "", nil, errors.New("expected at least two comma-separated criteria values")
+	if len(opts) < minItems {
+		return "", "", nil, fmt.Errorf("expected at least %d comma-separated criteria value(s)", minItems)
 	}
 	return id, instr, opts, nil
 }

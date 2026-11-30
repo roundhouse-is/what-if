@@ -156,6 +156,9 @@ func buildFilterConfig(
 	if err != nil {
 		return filterOpts{}, nil, nil, err
 	}
+	if len(qf.Span) > 0 {
+		svc.Cfg.EnableSpans = true
+	}
 	if err := decide.ValidateQuestions(svc.Cfg, qs); err != nil {
 		return filterOpts{}, nil, nil, err
 	}

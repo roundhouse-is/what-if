@@ -47,6 +47,9 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if len(qf.Span) > 0 {
+				svc.Cfg.EnableSpans = true
+			}
 			escOpt, err := ef.resolve()
 			if err != nil {
 				return err
@@ -200,6 +203,21 @@ func renderCompareTable(cmd *cobra.Command, res decide.WhatIfResult) {
 				margin = fmt.Sprintf("min_margin=%.3f", *c.MinMargin)
 			}
 			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\tflipped=%t %s\n", e.Key, c.Type, strings.Join(picks, ", "), flipped, margin)
+		case "span":
+			var counts []string
+			if res.Baseline != nil && res.Baseline.Answers != nil {
+				if ba, ok := res.Baseline.Answers.Get(e.Key); ok {
+					counts = append(counts, fmt.Sprintf("BASE=%d", len(ba.Spans)))
+				}
+			}
+			if res.Scenarios != nil {
+				for _, se := range res.Scenarios.Entries {
+					if sa, ok := se.Value.Answers.Get(e.Key); ok {
+						counts = append(counts, fmt.Sprintf("%s=%d", se.Key, len(sa.Spans)))
+					}
+				}
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\tspans=[%s]\t-\n", e.Key, c.Type, strings.Join(counts, ", "))
 		default:
 			summary := fmt.Sprintf("rank=[%s]", strings.Join(c.Ranking, " > "))
 			if c.BaselineValue != nil {
