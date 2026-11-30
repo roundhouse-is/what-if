@@ -212,7 +212,7 @@ func handleRerank(svc *decide.Service) mcp.ToolHandler {
 
 		var (
 			query           string
-			documents       []string
+			rawDocs         []json.RawMessage
 			topN            *int
 			returnDocuments bool
 			model           string
@@ -223,7 +223,7 @@ func handleRerank(svc *decide.Service) mcp.ToolHandler {
 			}
 		}
 		if v, ok := raw["documents"]; ok {
-			if err := unmarshalUnwrappedContainer(v, '[', &documents); err != nil {
+			if err := unmarshalUnwrappedContainer(v, '[', &rawDocs); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid documents: %w", err)), nil
 			}
 		}
@@ -242,8 +242,12 @@ func handleRerank(svc *decide.Service) mcp.ToolHandler {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid model: %w", err)), nil
 			}
 		}
-		if len(documents) > maxRerankDocuments {
-			return toolError(ctx, svc.Cfg, fmt.Errorf("documents count %d exceeds maximum %d", len(documents), maxRerankDocuments)), nil
+		if len(rawDocs) > maxRerankDocuments {
+			return toolError(ctx, svc.Cfg, fmt.Errorf("documents count %d exceeds maximum %d", len(rawDocs), maxRerankDocuments)), nil
+		}
+		documents, err := decide.NormalizeRerankDocuments(rawDocs)
+		if err != nil {
+			return toolError(ctx, svc.Cfg, err), nil
 		}
 		res, err := svc.Rerank(ctx, query, documents, topN, returnDocuments, model)
 		if err != nil {
@@ -494,8 +498,13 @@ func buildRerankSchema(cfg config.Config) map[string]any {
 				"type":        "array",
 				"minItems":    1,
 				"maxItems":    maxRerankDocuments,
-				"description": "Candidate document texts (1..256) as a JSON array of strings.",
-				"items":       map[string]any{"type": "string"},
+				"description": "Candidate documents (1..256) as strings or structured JSON objects.",
+				"items": map[string]any{
+					"oneOf": []any{
+						map[string]any{"type": "string"},
+						map[string]any{"type": "object"},
+					},
+				},
 			},
 			"top_n": map[string]any{
 				"type":        "integer",

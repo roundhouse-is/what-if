@@ -1,7 +1,9 @@
 package decide
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -380,6 +382,38 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 			LatencyMS:    math.Round(latency*100) / 100,
 		},
 	}, nil
+}
+
+// NormalizeRerankDocuments converts string or JSON object rerank entries into canonical strings,
+// preserving object key insertion order.
+func NormalizeRerankDocuments(rawDocs []json.RawMessage) ([]string, error) {
+	if len(rawDocs) == 0 {
+		return nil, errors.New("documents must contain at least 1 entry")
+	}
+	docs := make([]string, 0, len(rawDocs))
+	for i, raw := range rawDocs {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
+			return nil, fmt.Errorf("invalid documents[%d]: empty value", i)
+		}
+		switch trimmed[0] {
+		case '"':
+			var s string
+			if err := json.Unmarshal(trimmed, &s); err != nil {
+				return nil, fmt.Errorf("invalid documents[%d]: %w", i, err)
+			}
+			docs = append(docs, s)
+		case '{':
+			var buf bytes.Buffer
+			if err := json.Compact(&buf, trimmed); err != nil {
+				return nil, fmt.Errorf("invalid documents[%d]: %w", i, err)
+			}
+			docs = append(docs, buf.String())
+		default:
+			return nil, fmt.Errorf("invalid documents[%d]: each document must be a string or JSON object", i)
+		}
+	}
+	return docs, nil
 }
 
 // Rerank ranks candidate documents against query via /v1/rerank or noul fallback.

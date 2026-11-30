@@ -395,3 +395,24 @@ func TestUniformMetadataBatchAndWhatIf(t *testing.T) {
 		t.Fatalf("unexpected mixed WhatIf metadata: model=%q tier=%q usage=%+v", mixedRes.Model, mixedRes.Tier, mixedRes.Usage)
 	}
 }
+
+func TestNormalizeRerankDocuments(t *testing.T) {
+	raw := []json.RawMessage{
+		json.RawMessage(`"plain text document"`),
+		json.RawMessage(`{"title": "AI Pact", "url": "https://example.org/?a=1&b=2", "meta": {"z": 1, "a": 9007199254740993}, "date": "2026-11-20"}`),
+	}
+	got, err := NormalizeRerankDocuments(raw)
+	if err != nil {
+		t.Fatalf("NormalizeRerankDocuments failed: %v", err)
+	}
+	wantObj := `{"title":"AI Pact","url":"https://example.org/?a=1&b=2","meta":{"z":1,"a":9007199254740993},"date":"2026-11-20"}`
+	if len(got) != 2 || got[0] != "plain text document" || got[1] != wantObj {
+		t.Fatalf("unexpected normalized docs:\ngot:  %q\nwant: %q", got[1], wantObj)
+	}
+
+	for _, bad := range []string{`123`, `["nested"]`, `true`, `null`, ``, `{"a":1}{"b":2}`} {
+		if _, err := NormalizeRerankDocuments([]json.RawMessage{json.RawMessage(bad)}); err == nil {
+			t.Fatalf("expected error for invalid rerank document %s", bad)
+		}
+	}
+}

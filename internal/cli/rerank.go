@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/roundhouse-is/what-if/internal/decide"
 )
 
 func newRerankCmd(flags *PersistentFlags) *cobra.Command {
@@ -93,11 +95,15 @@ func readDocsFile(path string) ([]string, error) {
 		return nil, nil
 	}
 	if strings.HasPrefix(trimmed, "[") {
-		var list []string
-		if err := json.Unmarshal([]byte(trimmed), &list); err != nil {
+		var rawDocs []json.RawMessage
+		if err := json.Unmarshal([]byte(trimmed), &rawDocs); err != nil {
 			return nil, fmt.Errorf("parse JSON docs file %q: %w", path, err)
 		}
-		return list, nil
+		docs, err := decide.NormalizeRerankDocuments(rawDocs)
+		if err != nil {
+			return nil, fmt.Errorf("parse JSON docs file %q: %w", path, err)
+		}
+		return docs, nil
 	}
 	lines := strings.Split(trimmed, "\n")
 	out := make([]string, 0, len(lines))

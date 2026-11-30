@@ -851,3 +851,94 @@ func TestMCPModalitySchemasAndEnforcement(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPStructuredRerankAndUsage(t *testing.T) {
+	var seenRerankDocs []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/rerank":
+			var req struct {
+				Model     string   `json:"model"`
+				Documents []string `json:"documents"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			seenRerankDocs = append([]string(nil), req.Documents...)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": req.Model,
+				"results": []map[string]any{
+					{"index": 1, "relevance_score": 0.94},
+					{"index": 0, "relevance_score": 0.21},
+				},
+				"usage": map[string]int64{"prompt_tokens": 64, "total_tokens": 64},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	cfg := config.Default()
+	cfg.BaseURL = upstream.URL
+	cfg.Wire = "systemone"
+	cfg.MinConfidence = 0.70
+	cfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ct, st := mcp.NewInMemoryTransports()
+	srv := New(decide.NewService(cfg))
+	go func() { _ = srv.Run(ctx, st) }()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "rerank-obj-test", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	// rerank accepts structured objects and preserves non-alphabetical key order + & without HTML-escaping + returns tier/usage/meta.
+	rrRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "rerank",
+		Arguments: map[string]any{
+			"query":     "german ai investment",
+			"documents": `[{"title": "Doc A", "url": "https://example.org/?a=1&b=2", "snippet": "alpha first"}, {"title": "Doc B", "snippet": "alpha second"}]`,
+		},
+	})
+	if err != nil || rrRes.IsError {
+		t.Fatalf("rerank with structured objects failed: err=%v text=%s", err, toolText(rrRes))
+	}
+	wantFirstDoc := `{"title":"Doc A","url":"https://example.org/?a=1&b=2","snippet":"alpha first"}`
+	if len(seenRerankDocs) != 2 || seenRerankDocs[0] != wantFirstDoc {
+		t.Fatalf("unexpected serialized rerank documents sent upstream:\ngot:  %+v\nwant: %s", seenRerankDocs, wantFirstDoc)
+	}
+	var rrDoc map[string]any
+	mustDecodeToolJSON(t, rrRes, &rrDoc)
+	if rrDoc["tier"] != "fast" {
+		t.Fatalf("expected tier=fast on rerank, got %v", rrDoc["tier"])
+	}
+	rrUsage := rrDoc["usage"].(map[string]any)
+	rrMeta := rrDoc["meta"].(map[string]any)
+	if rrUsage["total_tokens"] != float64(64) || rrUsage["input_tokens"] != float64(64) {
+		t.Fatalf("expected rerank usage input/total=64, got %+v", rrUsage)
+	}
+	if _, ok := rrMeta["latency_ms"]; !ok {
+		t.Fatalf("expected meta.latency_ms on rerank, got %+v", rrMeta)
+	}
+
+	// rerank rejects non-string/non-object items.
+	badRR, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "rerank",
+		Arguments: map[string]any{
+			"query":     "bad",
+			"documents": []any{123},
+		},
+	})
+	if err != nil {
+		t.Fatalf("transport error on invalid rerank doc: %v", err)
+	}
+	if !badRR.IsError {
+		t.Fatalf("expected IsError=true for numeric rerank document")
+	}
+}

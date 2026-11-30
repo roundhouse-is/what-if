@@ -321,9 +321,9 @@ func TestCLIRerankStructuredDocsAndTelemetry(t *testing.T) {
 		t.Fatalf("WriteFile config: %v", err)
 	}
 
-	docsTxt := filepath.Join(dir, "docs.txt")
-	if err := os.WriteFile(docsTxt, []byte("first doc\nsecond doc\n"), 0o600); err != nil {
-		t.Fatalf("WriteFile docs.txt: %v", err)
+	docsJSON := filepath.Join(dir, "docs.json")
+	if err := os.WriteFile(docsJSON, []byte(`[{"title":"first","body":"first doc"},"second doc"]`), 0o600); err != nil {
+		t.Fatalf("WriteFile docs.json: %v", err)
 	}
 
 	run := func(args ...string) (string, error) {
@@ -336,9 +336,9 @@ func TestCLIRerankStructuredDocsAndTelemetry(t *testing.T) {
 		return out.String(), err
 	}
 
-	rrText, err := run("rerank", "--query", "first", "--docs-file", docsTxt)
+	rrText, err := run("rerank", "--query", "first", "--docs-file", docsJSON)
 	if err != nil {
-		t.Fatalf("rerank --docs-file failed: %v\n%s", err, rrText)
+		t.Fatalf("rerank --docs-file JSON objects failed: %v\n%s", err, rrText)
 	}
 	for _, want := range []string{"tier=fast", "tokens=50", "latency="} {
 		if !strings.Contains(rrText, want) {
