@@ -117,6 +117,7 @@ type DecideRequest struct {
 	Media         []media.Input
 	Items         *wire.OrderedMap[any]
 	Questions     *wire.OrderedMap[wire.Question]
+	Filter        string
 	Model         string
 	MinConfidence *float64
 	CacheKey      string
@@ -144,15 +145,25 @@ type BatchMeta struct {
 	LatencyMS    float64 `json:"latency_ms"`
 }
 
+// FilteredItem holds compact per-item output when batch filter mode is active.
+type FilteredItem struct {
+	Confidence float64                          `json:"confidence"`
+	Answers    *wire.OrderedMap[EnrichedAnswer] `json:"answers"`
+}
+
 // BatchDecideResult is returned when items are supplied.
 type BatchDecideResult struct {
-	Model      string                         `json:"model"`
-	Tier       string                         `json:"tier,omitempty"`
-	Calibrated bool                           `json:"calibrated"`
-	Results    *wire.OrderedMap[DecideResult] `json:"results"`
-	Errors     *wire.OrderedMap[string]       `json:"errors"`
-	Usage      wire.Usage                     `json:"usage"`
-	Meta       BatchMeta                      `json:"meta"`
+	Model        string                         `json:"model"`
+	Tier         string                         `json:"tier,omitempty"`
+	Calibrated   bool                           `json:"calibrated"`
+	Filter       string                         `json:"filter,omitempty"`
+	Results      *wire.OrderedMap[DecideResult] `json:"results,omitempty"`
+	Matched      *wire.OrderedMap[FilteredItem] `json:"matched,omitempty"`
+	UncertainIDs *[]string                      `json:"uncertain_ids,omitempty"`
+	DroppedCount *int                           `json:"dropped_count,omitempty"`
+	Errors       *wire.OrderedMap[string]       `json:"errors,omitempty"`
+	Usage        wire.Usage                     `json:"usage"`
+	Meta         BatchMeta                      `json:"meta"`
 }
 
 // Decide evaluates either one state (+ optional media) or a batch of items.
@@ -164,6 +175,20 @@ func (s *Service) Decide(ctx context.Context, req DecideRequest) (*DecideResult,
 	if err := ValidateQuestions(s.Cfg, req.Questions); err != nil {
 		return nil, nil, err
 	}
+
+	filterMode := strings.ToLower(strings.TrimSpace(req.Filter))
+	if filterMode != "" {
+		if filterMode != "all" && filterMode != "any" {
+			return nil, nil, fmt.Errorf("filter must be \"all\" or \"any\", got %q", req.Filter)
+		}
+		if req.Items == nil || req.Items.Len() == 0 {
+			return nil, nil, errors.New("filter requires a non-empty items map")
+		}
+		if countNoulQuestions(req.Questions) == 0 {
+			return nil, nil, fmt.Errorf("filter mode %q requires at least one noul question", filterMode)
+		}
+	}
+	req.Filter = filterMode
 
 	if req.Items != nil && req.Items.Len() > 0 {
 		batch, err := s.decideBatch(ctx, req)
@@ -364,6 +389,53 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 		TotalTokens:  totalTok,
 	}.Normalized()
 	latency := float64(time.Since(started).Microseconds()) / 1000.0
+	meta := BatchMeta{
+		Model:        lastModel,
+		Tier:         target.Tier,
+		ItemCount:    n,
+		FailedCount:  failed,
+		InputTokens:  usage.InputTokens,
+		OutputTokens: usage.OutputTokens,
+		TotalTokens:  usage.TotalTokens,
+		LatencyMS:    math.Round(latency*100) / 100,
+	}
+
+	if req.Filter != "" {
+		matched := wire.NewOrderedMap[FilteredItem]()
+		uncertainIDs := make([]string, 0)
+		dropped := 0
+		for _, entry := range outResults.Entries {
+			outcome, conf := evaluateFilterItem(req.Questions, entry.Value.Answers, req.Filter)
+			switch outcome {
+			case filterMatch:
+				matched.Set(entry.Key, FilteredItem{
+					Confidence: conf,
+					Answers:    entry.Value.Answers,
+				})
+			case filterUncertain:
+				uncertainIDs = append(uncertainIDs, entry.Key)
+			default:
+				dropped++
+			}
+		}
+		var errsField *wire.OrderedMap[string]
+		if outErrors.Len() > 0 {
+			errsField = outErrors
+		}
+		return BatchDecideResult{
+			Model:        lastModel,
+			Tier:         target.Tier,
+			Calibrated:   calibrated,
+			Filter:       req.Filter,
+			Matched:      matched,
+			UncertainIDs: &uncertainIDs,
+			DroppedCount: &dropped,
+			Errors:       errsField,
+			Usage:        usage,
+			Meta:         meta,
+		}, nil
+	}
+
 	return BatchDecideResult{
 		Model:      lastModel,
 		Tier:       target.Tier,
@@ -371,17 +443,91 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 		Results:    outResults,
 		Errors:     outErrors,
 		Usage:      usage,
-		Meta: BatchMeta{
-			Model:        lastModel,
-			Tier:         target.Tier,
-			ItemCount:    n,
-			FailedCount:  failed,
-			InputTokens:  usage.InputTokens,
-			OutputTokens: usage.OutputTokens,
-			TotalTokens:  usage.TotalTokens,
-			LatencyMS:    math.Round(latency*100) / 100,
-		},
+		Meta:       meta,
 	}, nil
+}
+
+type filterOutcome uint8
+
+const (
+	filterDrop filterOutcome = iota
+	filterUncertain
+	filterMatch
+)
+
+func countNoulQuestions(qs *wire.OrderedMap[wire.Question]) int {
+	if qs == nil {
+		return 0
+	}
+	n := 0
+	for _, entry := range qs.Entries {
+		if entry.Value.Type == "noul" {
+			n++
+		}
+	}
+	return n
+}
+
+func evaluateFilterItem(qs *wire.OrderedMap[wire.Question], answers *wire.OrderedMap[EnrichedAnswer], mode string) (filterOutcome, float64) {
+	if qs == nil {
+		return filterDrop, 0
+	}
+	var (
+		hasFalse     bool
+		hasUncertain bool
+		trueCount    int
+		minTrueConf  float64
+		maxTrueConf  float64
+	)
+	for _, qEntry := range qs.Entries {
+		if qEntry.Value.Type != "noul" {
+			continue
+		}
+		ans, ok := answers.Get(qEntry.Key)
+		if !ok || ans.Refused || ans.Uncertain || ans.Noul == nil || *ans.Noul == 0.5 {
+			hasUncertain = true
+			continue
+		}
+		if *ans.Noul < 0.5 {
+			hasFalse = true
+			continue
+		}
+		conf := math.Abs(2*(*ans.Noul) - 1)
+		if ans.Confidence != nil {
+			conf = *ans.Confidence
+		}
+		if trueCount == 0 {
+			minTrueConf = conf
+			maxTrueConf = conf
+		} else {
+			if conf < minTrueConf {
+				minTrueConf = conf
+			}
+			if conf > maxTrueConf {
+				maxTrueConf = conf
+			}
+		}
+		trueCount++
+	}
+
+	if mode == "any" {
+		if trueCount > 0 {
+			return filterMatch, math.Round(maxTrueConf*1e6) / 1e6
+		}
+		if hasUncertain {
+			return filterUncertain, 0
+		}
+		return filterDrop, 0
+	}
+
+	// Default: "all" (Kleene 3-valued conjunction).
+	if hasFalse {
+		return filterDrop, 0
+	}
+	if hasUncertain || trueCount == 0 {
+		return filterUncertain, 0
+	}
+	return filterMatch, math.Round(minTrueConf*1e6) / 1e6
 }
 
 // NormalizeRerankDocuments converts string or JSON object rerank entries into canonical strings,

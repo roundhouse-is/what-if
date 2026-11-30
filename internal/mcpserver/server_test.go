@@ -872,6 +872,24 @@ func TestMCPStructuredRerankAndUsage(t *testing.T) {
 				},
 				"usage": map[string]int64{"prompt_tokens": 64, "total_tokens": 64},
 			})
+		case r.Method == "POST" && r.URL.Path == "/v1/systemone":
+			var req struct {
+				Model string         `json:"model"`
+				State map[string]any `json:"state"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			itemStr := toJSONString(req.State["item"])
+			p := 0.95
+			if strings.Contains(itemStr, "stale") {
+				p = 0.05
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": req.Model,
+				"answers": map[string]any{
+					"keep": map[string]any{"type": "noul", "noul": p},
+				},
+				"usage": map[string]int64{"input_tokens": 30, "output_tokens": 0},
+			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -898,7 +916,46 @@ func TestMCPStructuredRerankAndUsage(t *testing.T) {
 	}
 	defer func() { _ = session.Close() }()
 
-	// rerank accepts structured objects and preserves non-alphabetical key order + & without HTML-escaping + returns tier/usage/meta.
+	// 1. decide with items + filter="all" returns compact matched + uncertain_ids + dropped_count + usage/tier/latency.
+	decRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"items": map[string]any{
+				"hit1": map[string]any{"title": "Fresh note"},
+				"hit2": map[string]any{"title": "stale note"},
+			},
+			"questions": map[string]any{
+				"keep": map[string]any{"type": "noul", "instructions": "Relevant?"},
+			},
+			"filter": "all",
+		},
+	})
+	if err != nil || decRes.IsError {
+		t.Fatalf("decide filter failed: err=%v text=%s", err, toolText(decRes))
+	}
+	var decDoc map[string]any
+	mustDecodeToolJSON(t, decRes, &decDoc)
+	for _, wantKey := range []string{"matched", "uncertain_ids", "dropped_count", "tier", "usage", "meta"} {
+		if _, ok := decDoc[wantKey]; !ok {
+			t.Fatalf("expected %q in filtered MCP decide output: %s", wantKey, toolText(decRes))
+		}
+	}
+	if _, hasResults := decDoc["results"]; hasResults {
+		t.Fatalf("did not expect raw results in filtered MCP decide output: %s", toolText(decRes))
+	}
+	if decDoc["tier"] != "fast" || decDoc["dropped_count"] != float64(1) {
+		t.Fatalf("unexpected tier/dropped_count in filtered MCP decide output: %s", toolText(decRes))
+	}
+	usageMap := decDoc["usage"].(map[string]any)
+	metaMap := decDoc["meta"].(map[string]any)
+	if usageMap["total_tokens"] != float64(60) {
+		t.Fatalf("expected total_tokens=60, got %v", usageMap["total_tokens"])
+	}
+	if _, ok := metaMap["latency_ms"]; !ok {
+		t.Fatalf("expected meta.latency_ms in filtered MCP decide output: %s", toolText(decRes))
+	}
+
+	// 2. rerank accepts structured objects and preserves non-alphabetical key order + & without HTML-escaping + returns tier/usage/meta.
 	rrRes, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "rerank",
 		Arguments: map[string]any{

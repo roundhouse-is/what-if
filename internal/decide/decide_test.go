@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -319,6 +321,212 @@ func TestPassthroughAPIKeyIsolationAndRedaction(t *testing.T) {
 	}
 	if !strings.Contains(badErr, "[REDACTED]") {
 		t.Fatalf("expected [REDACTED] in batch item error, got %s", badErr)
+	}
+}
+
+func TestDecideBatchFilterKleeneAndTagging(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			State map[string]any `json:"state"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		item, _ := body.State["item"].(string)
+
+		var p1, p2 float64
+		tag := "other"
+		switch item {
+		case "both_true":
+			p1, p2, tag = 0.95, 0.90, "policy"
+		case "true_uncertain":
+			p1, p2, tag = 0.95, 0.60, "policy"
+		case "true_false":
+			p1, p2, tag = 0.95, 0.05, "other"
+		case "uncertain_false":
+			p1, p2, tag = 0.60, 0.05, "other"
+		case "both_false":
+			p1, p2, tag = 0.05, 0.10, "other"
+		}
+		probs := map[string]float64{"policy": 0.10, "other": 0.90}
+		if tag == "policy" {
+			probs = map[string]float64{"policy": 0.92, "other": 0.08}
+		}
+
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "clef-flash",
+			"answers": map[string]any{
+				"q1":  map[string]any{"type": "noul", "noul": p1},
+				"q2":  map[string]any{"type": "noul", "noul": p2},
+				"tag": map[string]any{"type": "choice", "choice": tag, "confidence": 0.90, "probabilities": probs},
+			},
+			"usage": map[string]int64{"input_tokens": 100, "output_tokens": 0},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := config.Default()
+	cfg.BaseURL = srv.URL
+	cfg.MinConfidence = 0.70
+	cfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+	svc := NewService(cfg)
+
+	items := wire.NewOrderedMap[any]()
+	items.Set("both_true", "both_true")
+	items.Set("true_uncertain", "true_uncertain")
+	items.Set("true_false", "true_false")
+	items.Set("uncertain_false", "uncertain_false")
+	items.Set("both_false", "both_false")
+
+	qs := wire.NewOrderedMap[wire.Question]()
+	qs.Set("q1", wire.Question{Type: "noul", Instructions: "First condition?"})
+	qs.Set("q2", wire.Question{Type: "noul", Instructions: "Second condition?"})
+	tagCrit := wire.NewOrderedMap[any]()
+	tagCrit.Set("policy", "Policy document")
+	tagCrit.Set("other", "Other")
+	qs.Set("tag", wire.Question{Type: "choice", Instructions: "Category?", ChoiceCriteria: tagCrit})
+
+	// 1. filter = "all": only both_true matches (min confidence 0.80); only true_uncertain in uncertain_ids; 3 dropped.
+	_, allBatch, err := svc.Decide(context.Background(), DecideRequest{
+		Items:     items,
+		Questions: qs,
+		Filter:    "all",
+	})
+	if err != nil {
+		t.Fatalf("filter=all failed: %v", err)
+	}
+	if allBatch.Results != nil || allBatch.Matched == nil || allBatch.UncertainIDs == nil || allBatch.DroppedCount == nil {
+		t.Fatalf("expected filter=all fields and nil Results, got %+v", allBatch)
+	}
+	if !slices.Equal(allBatch.Matched.Keys(), []string{"both_true"}) {
+		t.Fatalf("expected only both_true in Matched, got %v", allBatch.Matched.Keys())
+	}
+	matchedBoth, _ := allBatch.Matched.Get("both_true")
+	if math.Abs(matchedBoth.Confidence-0.80) > 1e-6 {
+		t.Fatalf("expected min confidence 0.80 for both_true, got %v", matchedBoth.Confidence)
+	}
+	if tagAns, ok := matchedBoth.Answers.Get("tag"); !ok || tagAns.Choice != "policy" {
+		t.Fatalf("expected choice tag preserved on matched item, got %+v", tagAns)
+	}
+	if !slices.Equal(*allBatch.UncertainIDs, []string{"true_uncertain"}) {
+		t.Fatalf("expected uncertain_ids=[true_uncertain], got %v", *allBatch.UncertainIDs)
+	}
+	if *allBatch.DroppedCount != 3 {
+		t.Fatalf("expected dropped_count=3, got %d", *allBatch.DroppedCount)
+	}
+
+	rawJSON, err := json.Marshal(allBatch)
+	if err != nil {
+		t.Fatalf("marshal filtered batch: %v", err)
+	}
+	var doc map[string]any
+	_ = json.Unmarshal(rawJSON, &doc)
+	for _, wantKey := range []string{"matched", "uncertain_ids", "dropped_count", "model", "tier", "calibrated", "usage", "meta"} {
+		if _, ok := doc[wantKey]; !ok {
+			t.Fatalf("expected JSON key %q in filtered batch output: %s", wantKey, string(rawJSON))
+		}
+	}
+	for _, omitKey := range []string{"results", "errors"} {
+		if _, ok := doc[omitKey]; ok {
+			t.Fatalf("expected JSON key %q omitted in filtered batch output: %s", omitKey, string(rawJSON))
+		}
+	}
+	usageMap := doc["usage"].(map[string]any)
+	if usageMap["total_tokens"] != float64(500) {
+		t.Fatalf("expected total_tokens=500, got %v", usageMap["total_tokens"])
+	}
+
+	// 2. filter = "any": both_true, true_uncertain, true_false match with confidence 0.90; uncertain_false is uncertain; 1 dropped.
+	_, anyBatch, err := svc.Decide(context.Background(), DecideRequest{
+		Items:     items,
+		Questions: qs,
+		Filter:    "any",
+	})
+	if err != nil {
+		t.Fatalf("filter=any failed: %v", err)
+	}
+	if !slices.Equal(anyBatch.Matched.Keys(), []string{"both_true", "true_uncertain", "true_false"}) {
+		t.Fatalf("expected 3 matched keys for filter=any, got %v", anyBatch.Matched.Keys())
+	}
+	for _, k := range anyBatch.Matched.Keys() {
+		entry, _ := anyBatch.Matched.Get(k)
+		if math.Abs(entry.Confidence-0.90) > 1e-6 {
+			t.Fatalf("expected max true confidence 0.90 for %s, got %v", k, entry.Confidence)
+		}
+	}
+	if !slices.Equal(*anyBatch.UncertainIDs, []string{"uncertain_false"}) {
+		t.Fatalf("expected uncertain_ids=[uncertain_false], got %v", *anyBatch.UncertainIDs)
+	}
+	if *anyBatch.DroppedCount != 1 {
+		t.Fatalf("expected dropped_count=1, got %d", *anyBatch.DroppedCount)
+	}
+
+	// 3. Invalid filter combinations.
+	if _, _, err := svc.Decide(context.Background(), DecideRequest{Items: items, Questions: qs, Filter: "bad"}); err == nil || !strings.Contains(err.Error(), `"all" or "any"`) {
+		t.Fatalf("expected invalid filter error, got %v", err)
+	}
+	if _, _, err := svc.Decide(context.Background(), DecideRequest{State: "single", HasState: true, Questions: qs, Filter: "all"}); err == nil || !strings.Contains(err.Error(), "filter requires a non-empty items map") {
+		t.Fatalf("expected single-state filter error, got %v", err)
+	}
+	choiceOnly := wire.NewOrderedMap[wire.Question]()
+	choiceOnly.Set("tag", wire.Question{Type: "choice", Instructions: "Category?", ChoiceCriteria: tagCrit})
+	if _, _, err := svc.Decide(context.Background(), DecideRequest{Items: items, Questions: choiceOnly, Filter: "all"}); err == nil || !strings.Contains(err.Error(), "at least one noul question") {
+		t.Fatalf("expected missing-noul filter error, got %v", err)
+	}
+
+	// 4. Exact 0.5 tie under min_confidence=0 stays uncertain, and partial item failures populate errors without inflating dropped_count.
+	partialSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			State map[string]any `json:"state"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		item, _ := body.State["item"].(string)
+		switch item {
+		case "fail_item":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"detail":"bad item"}`))
+			return
+		case "tie_item":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":   "clef-flash",
+				"answers": map[string]any{"q1": map[string]any{"type": "noul", "noul": 0.5}},
+				"usage":   map[string]int64{"input_tokens": 10, "output_tokens": 0},
+			})
+			return
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":   "clef-flash",
+				"answers": map[string]any{"q1": map[string]any{"type": "noul", "noul": 0.9}},
+				"usage":   map[string]int64{"input_tokens": 10, "output_tokens": 0},
+			})
+		}
+	}))
+	defer partialSrv.Close()
+
+	zeroCfg := config.Default()
+	zeroCfg.BaseURL = partialSrv.URL
+	zeroCfg.MinConfidence = 0
+	zeroCfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+	zeroSvc := NewService(zeroCfg)
+
+	pItems := wire.NewOrderedMap[any]()
+	pItems.Set("ok_item", "ok_item")
+	pItems.Set("tie_item", "tie_item")
+	pItems.Set("fail_item", "fail_item")
+	pQs := wire.NewOrderedMap[wire.Question]()
+	pQs.Set("q1", wire.Question{Type: "noul", Instructions: "Match?"})
+
+	_, pBatch, err := zeroSvc.Decide(context.Background(), DecideRequest{Items: pItems, Questions: pQs, Filter: "all"})
+	if err != nil {
+		t.Fatalf("partial filter batch failed unexpectedly: %v", err)
+	}
+	if !slices.Equal(pBatch.Matched.Keys(), []string{"ok_item"}) {
+		t.Fatalf("expected only ok_item matched, got %v", pBatch.Matched.Keys())
+	}
+	if !slices.Equal(*pBatch.UncertainIDs, []string{"tie_item"}) {
+		t.Fatalf("expected 0.5 tie item in uncertain_ids even with min_confidence=0, got %v", *pBatch.UncertainIDs)
+	}
+	if *pBatch.DroppedCount != 0 || pBatch.Meta.FailedCount != 1 || pBatch.Errors == nil || pBatch.Errors.Len() != 1 {
+		t.Fatalf("expected dropped_count=0 and 1 error in partial filter batch, got dropped=%d meta=%+v errs=%+v",
+			*pBatch.DroppedCount, pBatch.Meta, pBatch.Errors)
 	}
 }
 

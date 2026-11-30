@@ -99,7 +99,7 @@ func handleDecide(svc *decide.Service) mcp.ToolHandler {
 		if err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
-		if err := rejectUnknownKeys(raw, "state", "media", "items", "questions", "model", "min_confidence", "cache_key"); err != nil {
+		if err := rejectUnknownKeys(raw, "state", "media", "items", "questions", "filter", "model", "min_confidence", "cache_key"); err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
 
@@ -123,6 +123,11 @@ func handleDecide(svc *decide.Service) mcp.ToolHandler {
 		if v, ok := raw["questions"]; ok {
 			if err := unmarshalUnwrappedContainer(v, '{', &dr.Questions); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid questions: %w", err)), nil
+			}
+		}
+		if v, ok := raw["filter"]; ok {
+			if err := json.Unmarshal(v, &dr.Filter); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid filter: %w", err)), nil
 			}
 		}
 		if v, ok := raw["model"]; ok {
@@ -418,7 +423,12 @@ func buildDecideSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
 		},
 		"items":     itemsSchema(cfg),
 		"questions": questionsSchema(cfg),
-		"model":     modelPropertySchema(cfg),
+		"filter": map[string]any{
+			"type":        "string",
+			"enum":        []string{"all", "any"},
+			"description": "Optional batch filter over noul questions when items is supplied: 'all' keeps items where every noul is confidently true, 'any' keeps items where at least one noul is confidently true; returns compact matched items, uncertain_ids, and dropped_count.",
+		},
+		"model": modelPropertySchema(cfg),
 		"min_confidence": map[string]any{
 			"type":        "number",
 			"minimum":     0,
