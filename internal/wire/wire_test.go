@@ -344,3 +344,154 @@ func TestParseOpenAIModelsMixedCapabilities(t *testing.T) {
 		t.Fatalf("unexpected third model metadata: %+v", models[2])
 	}
 }
+
+func TestExhaustedRetry429IncludesNoRetryHint(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+	}))
+	defer srv.Close()
+
+	qs := NewOrderedMap[Question]()
+	qs.Set("ok", Question{Type: "noul", Instructions: "ok?"})
+
+	client := NewClient(5 * time.Second)
+	client.MaxRetries = 2
+	_, err := client.Decide(context.Background(), config.ResolvedTarget{
+		Model:   "clef-flash",
+		BaseURL: srv.URL,
+		Wire:    "systemone",
+	}, Ask{State: "hi", HasState: true, Questions: qs})
+	if err == nil || !strings.Contains(err.Error(), "retries exhausted after 3 attempts; do not retry") {
+		t.Fatalf("expected exhausted retry hint after 3 attempts, got %v", err)
+	}
+	if attempts.Load() != 3 {
+		t.Fatalf("expected 3 attempts, got %d", attempts.Load())
+	}
+
+	attempts.Store(0)
+	client.MaxRetries = 0
+	_, err = client.Decide(context.Background(), config.ResolvedTarget{
+		Model:   "clef-flash",
+		BaseURL: srv.URL,
+		Wire:    "systemone",
+	}, Ask{State: "hi", HasState: true, Questions: qs})
+	if err == nil {
+		t.Fatal("expected 429 error with MaxRetries=0")
+	}
+	if strings.Contains(err.Error(), "retries exhausted") {
+		t.Fatalf("did not expect retries exhausted hint when MaxRetries=0, got %v", err)
+	}
+}
+
+func TestUsageNormalizationAndRerankTierAndTokens(t *testing.T) {
+	mode := "direct_prompt_tokens"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/systemone":
+			var req struct {
+				Questions map[string]json.RawMessage `json:"questions"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			answers := make(map[string]any, len(req.Questions))
+			for id := range req.Questions {
+				answers[id] = map[string]any{"type": "noul", "noul": 0.9}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":   "clef-flash",
+				"answers": answers,
+				"usage":   map[string]int64{"input_tokens": 910, "output_tokens": 0},
+			})
+		case "/v1/decisions":
+			_, _ = w.Write([]byte(`{"model":"gpt-6-luna","answers":[{"type":"predicate","name":"q","probability":0.8}],"usage":{"input_tokens":42,"output_tokens":0}}`))
+		case "/v1/rerank":
+			switch mode {
+			case "direct_prompt_tokens":
+				_, _ = w.Write([]byte(`{"model":"rerank-1","results":[{"index":0,"relevance_score":0.9}],"usage":{"prompt_tokens":120,"total_tokens":120}}`))
+			case "direct_total_only":
+				_, _ = w.Write([]byte(`{"model":"rerank-1","results":[{"index":0,"relevance_score":0.9}],"usage":{"total_tokens":85}}`))
+			case "fallback_404":
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"not found"}`))
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	qs := NewOrderedMap[Question]()
+	qs.Set("q", Question{Type: "noul", Instructions: "ok?"})
+	client := NewClient(5 * time.Second)
+
+	sysReply, err := client.Decide(context.Background(), config.ResolvedTarget{
+		Model:   "clef-flash",
+		Tier:    "fast",
+		BaseURL: srv.URL,
+		Wire:    "systemone",
+	}, Ask{State: "hi", HasState: true, Questions: qs})
+	if err != nil {
+		t.Fatalf("System One Decide failed: %v", err)
+	}
+	if sysReply.Usage.InputTokens != 910 || sysReply.Usage.TotalTokens != 910 {
+		t.Fatalf("expected normalized TotalTokens=910 on System One, got %+v", sysReply.Usage)
+	}
+
+	oaReply, err := client.Decide(context.Background(), config.ResolvedTarget{
+		Model:   "gpt-6-luna",
+		Tier:    "fast",
+		BaseURL: srv.URL,
+		Wire:    "openai",
+	}, Ask{State: "hi", HasState: true, Questions: qs})
+	if err != nil {
+		t.Fatalf("OpenAI Decide failed: %v", err)
+	}
+	if oaReply.Usage.InputTokens != 42 || oaReply.Usage.TotalTokens != 42 {
+		t.Fatalf("expected normalized TotalTokens=42 on OpenAI, got %+v", oaReply.Usage)
+	}
+
+	rr, err := client.Rerank(context.Background(), config.ResolvedTarget{
+		Model:   "rerank-1",
+		Tier:    "fast",
+		BaseURL: srv.URL,
+		Wire:    "auto",
+	}, "query", []string{"doc"}, nil, false)
+	if err != nil {
+		t.Fatalf("direct Rerank (prompt_tokens) failed: %v", err)
+	}
+	if rr.Tier != "fast" || rr.Usage.InputTokens != 120 || rr.Usage.TotalTokens != 120 || rr.Meta.LatencyMS < 0 {
+		t.Fatalf("unexpected direct Rerank (prompt_tokens) result: tier=%q usage=%+v meta=%+v", rr.Tier, rr.Usage, rr.Meta)
+	}
+
+	mode = "direct_total_only"
+	rrTotal, err := client.Rerank(context.Background(), config.ResolvedTarget{
+		Model:   "rerank-1",
+		Tier:    "fast",
+		BaseURL: srv.URL,
+		Wire:    "auto",
+	}, "query", []string{"doc"}, nil, false)
+	if err != nil {
+		t.Fatalf("direct Rerank (total_only) failed: %v", err)
+	}
+	if rrTotal.Tier != "fast" || rrTotal.Usage.InputTokens != 85 || rrTotal.Usage.TotalTokens != 85 {
+		t.Fatalf("unexpected direct Rerank (total_only) result: tier=%q usage=%+v", rrTotal.Tier, rrTotal.Usage)
+	}
+
+	mode = "fallback_404"
+	rrFallback, err := client.Rerank(context.Background(), config.ResolvedTarget{
+		Model:   "clef-flash",
+		Tier:    "fast",
+		BaseURL: srv.URL,
+		Wire:    "auto",
+	}, "query", []string{"doc"}, nil, false)
+	if err != nil {
+		t.Fatalf("fallback Rerank failed: %v", err)
+	}
+	if rrFallback.Tier != "fast" || rrFallback.Usage.InputTokens != 910 || rrFallback.Usage.TotalTokens != 910 {
+		t.Fatalf("unexpected fallback Rerank result: tier=%q usage=%+v", rrFallback.Tier, rrFallback.Usage)
+	}
+}

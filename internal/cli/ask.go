@@ -92,7 +92,7 @@ func renderAskTable(cmd *cobra.Command, res *decide.DecideResult) {
 	if tier == "" {
 		tier = "-"
 	}
-	_, _ = fmt.Fprintf(out, "model=%s  tier=%s  calibrated=%t\n", res.Model, tier, res.Calibrated)
+	_, _ = fmt.Fprintf(out, "model=%s  tier=%s  calibrated=%t  tokens=%d  latency=%.1fms\n", res.Model, tier, res.Calibrated, res.Usage.TotalTokens, res.Meta.LatencyMS)
 	tw := newTabWriter(out)
 	_, _ = fmt.Fprintln(tw, "ID\tTYPE\tANSWER\tCONFIDENCE\tUNCERTAIN")
 	for _, e := range res.Answers.Entries {

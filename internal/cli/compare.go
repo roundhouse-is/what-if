@@ -138,6 +138,15 @@ func isScenarioWrapperObject(m map[string]any) bool {
 
 func renderCompareTable(cmd *cobra.Command, res decide.WhatIfResult) {
 	out := cmd.OutOrStdout()
+	model := res.Model
+	if model == "" {
+		model = "-"
+	}
+	tier := res.Tier
+	if tier == "" {
+		tier = "-"
+	}
+	_, _ = fmt.Fprintf(out, "model=%s  tier=%s  scenarios=%d  tokens=%d  latency=%.1fms\n", model, tier, res.Meta.ScenarioCount, res.Usage.TotalTokens, res.Meta.LatencyMS)
 	tw := newTabWriter(out)
 	_, _ = fmt.Fprintln(tw, "QUESTION\tTYPE\tSUMMARY\tDETAIL")
 	for _, e := range res.Comparison.Entries {

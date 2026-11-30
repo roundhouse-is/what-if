@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -108,6 +109,8 @@ type WhatIfMeta struct {
 
 // WhatIfResult is the structured counterfactual comparison output.
 type WhatIfResult struct {
+	Model      string                               `json:"model"`
+	Tier       string                               `json:"tier,omitempty"`
 	Scenarios  *wire.OrderedMap[ScenarioResult]     `json:"scenarios"`
 	Comparison *wire.OrderedMap[QuestionComparison] `json:"comparison"`
 	Usage      wire.Usage                           `json:"usage"`
@@ -201,16 +204,23 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 
 	outScenarios := wire.NewOrderedMap[ScenarioResult]()
 	var totalUsage wire.Usage
+	models := make([]string, 0, n)
+	tiers := make([]string, 0, n)
 	for i, entry := range req.Scenarios.Entries {
 		outScenarios.Set(entry.Key, results[i])
 		totalUsage.InputTokens += results[i].Usage.InputTokens
 		totalUsage.OutputTokens += results[i].Usage.OutputTokens
 		totalUsage.TotalTokens += results[i].Usage.TotalTokens
+		models = appendUniqueNonEmpty(models, results[i].Model)
+		tiers = appendUniqueNonEmpty(tiers, results[i].Tier)
 	}
+	totalUsage = totalUsage.Normalized()
 
 	comp := buildComparison(req.Questions, outScenarios)
 	latency := float64(time.Since(started).Microseconds()) / 1000.0
 	return WhatIfResult{
+		Model:      strings.Join(models, ","),
+		Tier:       strings.Join(tiers, ","),
 		Scenarios:  outScenarios,
 		Comparison: comp,
 		Usage:      totalUsage,
@@ -219,6 +229,19 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 			LatencyMS:     math.Round(latency*100) / 100,
 		},
 	}, nil
+}
+
+func appendUniqueNonEmpty(dst []string, val string) []string {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return dst
+	}
+	for _, existing := range dst {
+		if existing == val {
+			return dst
+		}
+	}
+	return append(dst, val)
 }
 
 func resolveScenarioState(base any, hasBase bool, sc ScenarioInput) (any, bool, error) {

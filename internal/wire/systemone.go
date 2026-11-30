@@ -225,6 +225,6 @@ func parseSystemOneReply(body []byte, questions *OrderedMap[Question]) (Reply, e
 	return Reply{
 		Model:   raw.Model,
 		Answers: answers,
-		Usage:   raw.Usage,
+		Usage:   raw.Usage.Normalized(),
 	}, nil
 }

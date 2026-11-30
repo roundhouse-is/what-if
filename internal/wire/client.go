@@ -159,7 +159,14 @@ func (c *Client) doJSON(ctx context.Context, method, fullURL, apiKey string, pay
 
 		latency := float64(time.Since(started).Microseconds()) / 1000.0
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return httpResponse{}, parseAPIError(resp.StatusCode, fullURL, raw)
+			err := parseAPIError(resp.StatusCode, fullURL, raw)
+			if (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == 529) && attempt > 0 {
+				var apiErr *APIError
+				if errors.As(err, &apiErr) {
+					apiErr.Message = fmt.Sprintf("%s (retries exhausted after %d attempts; do not retry)", apiErr.Message, attempt+1)
+				}
+			}
+			return httpResponse{}, err
 		}
 
 		return httpResponse{

@@ -321,3 +321,77 @@ func TestPassthroughAPIKeyIsolationAndRedaction(t *testing.T) {
 		t.Fatalf("expected [REDACTED] in batch item error, got %s", badErr)
 	}
 }
+
+func TestUniformMetadataBatchAndWhatIf(t *testing.T) {
+	root := t.TempDir()
+	wavPath := filepath.Join(root, "voice.wav")
+	if err := os.WriteFile(wavPath, []byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": body.Model,
+			"answers": map[string]any{
+				"ok": map[string]any{"type": "noul", "noul": 0.90},
+			},
+			"usage": map[string]int64{"input_tokens": 25, "output_tokens": 0},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := config.Default()
+	cfg.BaseURL = srv.URL
+	cfg.MediaRoots = []string{root}
+	cfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+	cfg.Tiers["omni"] = config.TierConfig{Model: "clef-omni"}
+	svc := NewService(cfg)
+
+	qs := wire.NewOrderedMap[wire.Question]()
+	qs.Set("ok", wire.Question{Type: "noul", Instructions: "OK?"})
+	items := wire.NewOrderedMap[any]()
+	items.Set("a", "one")
+	items.Set("b", "two")
+
+	_, batch, err := svc.Decide(context.Background(), DecideRequest{Items: items, Questions: qs})
+	if err != nil {
+		t.Fatalf("unfiltered Decide batch failed: %v", err)
+	}
+	if batch.Model != "clef-flash" || batch.Tier != "fast" || !batch.Calibrated || batch.Usage.TotalTokens != 50 || batch.Meta.TotalTokens != 50 {
+		t.Fatalf("unexpected unfiltered batch metadata: model=%q tier=%q calibrated=%t usage=%+v meta=%+v",
+			batch.Model, batch.Tier, batch.Calibrated, batch.Usage, batch.Meta)
+	}
+
+	// Uniform WhatIf metadata
+	uniformSc := wire.NewOrderedMap[ScenarioInput]()
+	uniformSc.Set("s1", ScenarioInput{HasState: true, State: "one"})
+	uniformSc.Set("s2", ScenarioInput{HasState: true, State: "two"})
+	uniformRes, err := svc.WhatIf(context.Background(), WhatIfRequest{Scenarios: uniformSc, Questions: qs})
+	if err != nil {
+		t.Fatalf("uniform WhatIf failed: %v", err)
+	}
+	if uniformRes.Model != "clef-flash" || uniformRes.Tier != "fast" || uniformRes.Usage.TotalTokens != 50 || uniformRes.Meta.LatencyMS < 0 {
+		t.Fatalf("unexpected uniform WhatIf metadata: model=%q tier=%q usage=%+v meta=%+v",
+			uniformRes.Model, uniformRes.Tier, uniformRes.Usage, uniformRes.Meta)
+	}
+	rawWhatIf, err := json.Marshal(uniformRes)
+	if err != nil || !strings.Contains(string(rawWhatIf), `"latency_ms":`) {
+		t.Fatalf("expected latency_ms in marshaled WhatIfResult, got err=%v json=%s", err, string(rawWhatIf))
+	}
+
+	// Mixed-modality WhatIf metadata
+	mixedSc := wire.NewOrderedMap[ScenarioInput]()
+	mixedSc.Set("av", ScenarioInput{HasState: true, State: "one", Media: []media.Input{{Path: "voice.wav"}}})
+	mixedSc.Set("txt", ScenarioInput{HasState: true, State: "two"})
+	mixedRes, err := svc.WhatIf(context.Background(), WhatIfRequest{Scenarios: mixedSc, Questions: qs})
+	if err != nil {
+		t.Fatalf("mixed WhatIf failed: %v", err)
+	}
+	if mixedRes.Model != "clef-omni,clef-flash" || mixedRes.Tier != "omni,fast" || mixedRes.Usage.TotalTokens != 50 {
+		t.Fatalf("unexpected mixed WhatIf metadata: model=%q tier=%q usage=%+v", mixedRes.Model, mixedRes.Tier, mixedRes.Usage)
+	}
+}

@@ -267,6 +267,6 @@ func parseOpenAIReply(body []byte, questions *OrderedMap[Question]) (Reply, erro
 	return Reply{
 		Model:   raw.Model,
 		Answers: answers,
-		Usage:   raw.Usage,
+		Usage:   raw.Usage.Normalized(),
 	}, nil
 }

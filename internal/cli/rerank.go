@@ -50,7 +50,11 @@ func newRerankCmd(flags *PersistentFlags) *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(out, "model=%s  hits=%d\n", res.Model, len(res.Results))
+			tier := res.Tier
+			if tier == "" {
+				tier = "-"
+			}
+			_, _ = fmt.Fprintf(out, "model=%s  tier=%s  hits=%d  tokens=%d  latency=%.1fms\n", res.Model, tier, len(res.Results), res.Usage.TotalTokens, res.Meta.LatencyMS)
 			tw := newTabWriter(out)
 			if returnDocs {
 				_, _ = fmt.Fprintln(tw, "RANK\tINDEX\tSCORE\tDOCUMENT")

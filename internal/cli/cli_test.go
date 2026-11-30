@@ -281,3 +281,88 @@ func TestDoctorAndModelsTextOnlyOptOut(t *testing.T) {
 		t.Fatalf("expected text-only media summary line, got err=%v out=%q", err, modText)
 	}
 }
+
+func TestCLIRerankStructuredDocsAndTelemetry(t *testing.T) {
+	dir := t.TempDir()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/rerank":
+			var req struct {
+				Model     string   `json:"model"`
+				Documents []string `json:"documents"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": req.Model,
+				"results": []map[string]any{
+					{"index": 0, "relevance_score": 0.91},
+					{"index": 1, "relevance_score": 0.30},
+				},
+				"usage": map[string]int64{"prompt_tokens": 50, "total_tokens": 50},
+			})
+		case r.Method == "POST" && r.URL.Path == "/v1/systemone":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "clef-flash",
+				"answers": map[string]any{
+					"ok": map[string]any{"type": "noul", "noul": 0.93},
+				},
+				"usage": map[string]int64{"input_tokens": 18, "output_tokens": 0},
+			})
+		}
+	}))
+	defer upstream.Close()
+
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfgBody := "base_url = \"" + upstream.URL + "\"\n" +
+		"wire = \"systemone\"\n" +
+		"[tiers.fast]\nmodel = \"clef-flash\"\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
+		t.Fatalf("WriteFile config: %v", err)
+	}
+
+	docsTxt := filepath.Join(dir, "docs.txt")
+	if err := os.WriteFile(docsTxt, []byte("first doc\nsecond doc\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile docs.txt: %v", err)
+	}
+
+	run := func(args ...string) (string, error) {
+		cmd := NewRootCmd()
+		var out, errBuf bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs(append([]string{"--config", cfgPath}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	rrText, err := run("rerank", "--query", "first", "--docs-file", docsTxt)
+	if err != nil {
+		t.Fatalf("rerank --docs-file failed: %v\n%s", err, rrText)
+	}
+	for _, want := range []string{"tier=fast", "tokens=50", "latency="} {
+		if !strings.Contains(rrText, want) {
+			t.Fatalf("expected %q in rerank table output:\n%s", want, rrText)
+		}
+	}
+
+	askText, err := run("ask", "--state", "safe build", "--noul", "ok=Is it safe?")
+	if err != nil {
+		t.Fatalf("ask failed: %v", err)
+	}
+	for _, want := range []string{"tokens=18", "latency="} {
+		if !strings.Contains(askText, want) {
+			t.Fatalf("expected %q in ask table output:\n%s", want, askText)
+		}
+	}
+
+	cmpText, err := run("compare", "--base-state", `{"x":1}`, "--scenario", `a={"patch":{"x":1}}`, "--scenario", `b={"patch":{"x":2}}`, "--noul", "ok=OK?")
+	if err != nil {
+		t.Fatalf("compare failed: %v", err)
+	}
+	for _, want := range []string{"model=clef-flash", "tier=fast", "tokens=36", "latency="} {
+		if !strings.Contains(cmpText, want) {
+			t.Fatalf("expected %q in compare table output:\n%s", want, cmpText)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/roundhouse-is/what-if/internal/config"
 )
@@ -30,7 +31,10 @@ type rerankWireResponse struct {
 		} `json:"document,omitempty"`
 	} `json:"results"`
 	Usage struct {
-		TotalTokens int64 `json:"total_tokens"`
+		InputTokens  int64 `json:"input_tokens"`
+		PromptTokens int64 `json:"prompt_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
+		TotalTokens  int64 `json:"total_tokens"`
 	} `json:"usage"`
 }
 
@@ -82,10 +86,23 @@ func (c *Client) Rerank(ctx context.Context, target config.ResolvedTarget, query
 		if meta.ScoreKind == "" {
 			meta.ScoreKind = "cross-encoder"
 		}
+		inTok := parsed.Usage.InputTokens
+		if inTok == 0 {
+			inTok = parsed.Usage.PromptTokens
+		}
+		if inTok == 0 && parsed.Usage.TotalTokens > 0 && parsed.Usage.OutputTokens == 0 {
+			inTok = parsed.Usage.TotalTokens
+		}
+		usage := Usage{
+			InputTokens:  inTok,
+			OutputTokens: parsed.Usage.OutputTokens,
+			TotalTokens:  parsed.Usage.TotalTokens,
+		}.Normalized()
 		return RerankReply{
 			Model:   firstString(parsed.Model, target.Model),
+			Tier:    target.Tier,
 			Results: results,
-			Usage:   Usage{TotalTokens: parsed.Usage.TotalTokens},
+			Usage:   usage,
 			Meta:    meta,
 		}, nil
 	}
@@ -98,8 +115,9 @@ func (c *Client) Rerank(ctx context.Context, target config.ResolvedTarget, query
 }
 
 func (c *Client) rerankViaNoul(ctx context.Context, target config.ResolvedTarget, query string, docs []string, topN *int, returnDocs bool) (RerankReply, error) {
+	started := time.Now()
 	scores := make([]RerankResult, 0, len(docs))
-	var totalIn, totalOut int64
+	var totalIn, totalOut, totalTok int64
 	var lastModel string
 	var lastMeta ReplyMeta
 
@@ -131,6 +149,7 @@ func (c *Client) rerankViaNoul(ctx context.Context, target config.ResolvedTarget
 		lastMeta = reply.Meta
 		totalIn += reply.Usage.InputTokens
 		totalOut += reply.Usage.OutputTokens
+		totalTok += reply.Usage.TotalTokens
 
 		for idx := start; idx < end; idx++ {
 			key := fmt.Sprintf("d%d", idx)
@@ -160,16 +179,18 @@ func (c *Client) rerankViaNoul(ctx context.Context, target config.ResolvedTarget
 	}
 
 	lastMeta.ScoreKind = "noul"
+	lastMeta.LatencyMS = round2(float64(time.Since(started).Microseconds()) / 1000.0)
 	lastMeta.Warnings = append(lastMeta.Warnings, "rerank_noul_fallback")
 
 	return RerankReply{
 		Model:   firstString(lastModel, target.Model),
+		Tier:    target.Tier,
 		Results: scores,
 		Usage: Usage{
 			InputTokens:  totalIn,
 			OutputTokens: totalOut,
-			TotalTokens:  totalIn + totalOut,
-		},
+			TotalTokens:  totalTok,
+		}.Normalized(),
 		Meta: lastMeta,
 	}, nil
 }

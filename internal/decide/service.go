@@ -138,14 +138,19 @@ type BatchMeta struct {
 	FailedCount  int     `json:"failed_count"`
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
+	TotalTokens  int64   `json:"total_tokens"`
 	LatencyMS    float64 `json:"latency_ms"`
 }
 
 // BatchDecideResult is returned when items are supplied.
 type BatchDecideResult struct {
-	Results *wire.OrderedMap[DecideResult] `json:"results"`
-	Errors  *wire.OrderedMap[string]       `json:"errors"`
-	Meta    BatchMeta                      `json:"meta"`
+	Model      string                         `json:"model"`
+	Tier       string                         `json:"tier,omitempty"`
+	Calibrated bool                           `json:"calibrated"`
+	Results    *wire.OrderedMap[DecideResult] `json:"results"`
+	Errors     *wire.OrderedMap[string]       `json:"errors"`
+	Usage      wire.Usage                     `json:"usage"`
+	Meta       BatchMeta                      `json:"meta"`
 }
 
 // Decide evaluates either one state (+ optional media) or a batch of items.
@@ -321,8 +326,9 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 
 	outResults := wire.NewOrderedMap[DecideResult]()
 	outErrors := wire.NewOrderedMap[string]()
-	var inTok, outTok int64
+	var inTok, outTok, totalTok int64
 	lastModel := target.Model
+	calibrated := true
 	failed := 0
 
 	for i, entry := range req.Items.Entries {
@@ -336,8 +342,12 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 			outResults.Set(entry.Key, res)
 			inTok += res.Usage.InputTokens
 			outTok += res.Usage.OutputTokens
+			totalTok += res.Usage.TotalTokens
 			if res.Model != "" {
 				lastModel = res.Model
+			}
+			if !res.Calibrated {
+				calibrated = false
 			}
 		}
 	}
@@ -346,17 +356,27 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 		return BatchDecideResult{}, fmt.Errorf("all %d items failed; first error: %s", n, s.Cfg.SanitizeErrorWith(itemErrs[0], UpstreamAPIKeyFromContext(ctx)))
 	}
 
+	usage := wire.Usage{
+		InputTokens:  inTok,
+		OutputTokens: outTok,
+		TotalTokens:  totalTok,
+	}.Normalized()
 	latency := float64(time.Since(started).Microseconds()) / 1000.0
 	return BatchDecideResult{
-		Results: outResults,
-		Errors:  outErrors,
+		Model:      lastModel,
+		Tier:       target.Tier,
+		Calibrated: calibrated,
+		Results:    outResults,
+		Errors:     outErrors,
+		Usage:      usage,
 		Meta: BatchMeta{
 			Model:        lastModel,
 			Tier:         target.Tier,
 			ItemCount:    n,
 			FailedCount:  failed,
-			InputTokens:  inTok,
-			OutputTokens: outTok,
+			InputTokens:  usage.InputTokens,
+			OutputTokens: usage.OutputTokens,
+			TotalTokens:  usage.TotalTokens,
 			LatencyMS:    math.Round(latency*100) / 100,
 		},
 	}, nil

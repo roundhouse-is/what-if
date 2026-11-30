@@ -182,7 +182,15 @@ type Answer struct {
 type Usage struct {
 	InputTokens  int64 `json:"input_tokens"`
 	OutputTokens int64 `json:"output_tokens"`
-	TotalTokens  int64 `json:"total_tokens,omitempty"`
+	TotalTokens  int64 `json:"total_tokens"`
+}
+
+// Normalized fills TotalTokens from InputTokens + OutputTokens when omitted by upstream.
+func (u Usage) Normalized() Usage {
+	if u.TotalTokens == 0 && (u.InputTokens > 0 || u.OutputTokens > 0) {
+		u.TotalTokens = u.InputTokens + u.OutputTokens
+	}
+	return u
 }
 
 // ReplyMeta holds non-fatal diagnostics extracted from upstream HTTP responses.
@@ -215,6 +223,7 @@ type RerankResult struct {
 // RerankReply holds ranked candidate results from /v1/rerank or noul fallback.
 type RerankReply struct {
 	Model   string         `json:"model"`
+	Tier    string         `json:"tier,omitempty"`
 	Results []RerankResult `json:"results"`
 	Usage   Usage          `json:"usage"`
 	Meta    ReplyMeta      `json:"meta"`
