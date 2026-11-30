@@ -47,9 +47,9 @@ func New(svc *decide.Service) *mcp.Server {
 		OpenWorldHint:   boolPtr(true),
 	}
 
-	decideDesc := "Evaluate one state or a batch items map against 1..400 typed questions in a single pass."
+	decideDesc := "Use after search or retrieval to filter or tag candidate items against criteria (with optional filter='all'|'any'), or before acting to gate a state against 1..400 calibrated yes/no (noul), choice, or score questions in one pass."
 	if svc.Cfg.MediaEnabled() {
-		decideDesc = fmt.Sprintf("Evaluate one state (with optional out-of-band media: %s) or a batch items map against 1..400 typed questions in a single pass.", strings.Join(svc.Cfg.EffectiveMediaModalities(), ", "))
+		decideDesc = fmt.Sprintf("Use after search or retrieval to filter or tag candidate items against criteria (with optional filter='all'|'any'), to inspect out-of-band media: %s, or to gate a state against 1..400 calibrated yes/no (noul), choice, or score questions in one pass.", strings.Join(svc.Cfg.EffectiveMediaModalities(), ", "))
 	}
 
 	srv.AddTool(&mcp.Tool{
@@ -63,7 +63,7 @@ func New(svc *decide.Service) *mcp.Server {
 	srv.AddTool(&mcp.Tool{
 		Name:        "what_if",
 		Title:       "What-If Comparison",
-		Description: "Compare 2..16 named counterfactual scenarios (state or RFC 7396 merge patch) against one shared question rubric.",
+		Description: "Use when choosing between 2..16 candidate plans, patches, or state variants: compare counterfactual scenarios (state or RFC 7396 merge patch) against one shared question rubric to surface ranking deltas and choice flips.",
 		InputSchema: buildWhatIfSchema(svc.Cfg, svc.FFmpegAvailable),
 		Annotations: roAnnotations,
 	}, handleWhatIf(svc))
@@ -71,7 +71,7 @@ func New(svc *decide.Service) *mcp.Server {
 	srv.AddTool(&mcp.Tool{
 		Name:        "rerank",
 		Title:       "Rerank Documents",
-		Description: "Rank 1..256 candidate documents against a query via POST /v1/rerank or chunked System One noul fallback.",
+		Description: "Use after search or retrieval to rank 1..256 candidate snippets, documents, or JSON records against a query before reading full sources (via POST /v1/rerank or chunked System One noul fallback).",
 		InputSchema: buildRerankSchema(svc.Cfg),
 		Annotations: roAnnotations,
 	}, handleRerank(svc))
@@ -419,7 +419,7 @@ func toolError(ctx context.Context, cfg config.Config, err error) *mcp.CallToolR
 func buildDecideSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
 	props := map[string]any{
 		"state": map[string]any{
-			"description": "Structured JSON value, string, or null representing the evaluation subject.",
+			"description": "Structured JSON value, string, or null representing the evaluation subject (or shared context when items is provided).",
 		},
 		"items":     itemsSchema(cfg),
 		"questions": questionsSchema(cfg),
@@ -609,7 +609,7 @@ func mediaArraySchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
 func itemsSchema(cfg config.Config) map[string]any {
 	out := map[string]any{
 		"type":        "object",
-		"description": "Optional keyed JSON object of independent records to evaluate concurrently against the shared questions (pass as a native JSON object).",
+		"description": "Optional keyed JSON object of independent records (strings or structured JSON objects such as search hits, tickets, or diffs) to evaluate concurrently against the shared questions (pass as a native JSON object).",
 	}
 	if cfg.MaxItems > 0 {
 		out["maxProperties"] = cfg.MaxItems

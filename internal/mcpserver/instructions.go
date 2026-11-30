@@ -17,12 +17,12 @@ func ServerInstructions(cfg config.Config) string {
 func serverInstructions(cfg config.Config, ffmpegAvailable bool) string {
 	var b strings.Builder
 	if cfg.MediaEnabled() {
-		b.WriteString("what-if evaluates structured, calibrated decisions over state and media in a single pass.\n")
+		b.WriteString("what-if evaluates structured, calibrated decisions over state and media in a single pass; use it after search or retrieval to filter or rank candidates, or before acting to gate decisions.\n")
 	} else {
-		b.WriteString("what-if evaluates structured, calibrated decisions over state in a single pass.\n")
+		b.WriteString("what-if evaluates structured, calibrated decisions over state in a single pass; use it after search or retrieval to filter or rank candidates, or before acting to gate decisions.\n")
 	}
 	b.WriteString("Tools:\n")
-	b.WriteString("- decide: Evaluate 1..400 typed questions (noul, choice, score")
+	b.WriteString("- decide: Use after search or retrieval or before acting; evaluate 1..400 typed questions (noul, choice, score")
 	if cfg.EnableSpans {
 		b.WriteString(", span")
 	}
@@ -30,16 +30,16 @@ func serverInstructions(cfg config.Config, ffmpegAvailable bool) string {
 	if cfg.MediaEnabled() {
 		b.WriteString(" (+ optional media)")
 	}
-	b.WriteString(" or a batch items map.\n")
-	b.WriteString("- what_if: Compare 2..16 candidate scenarios against one shared question rubric to see ranking deltas and choice flips.\n")
-	b.WriteString("- rerank: Rank 1..256 documents against a query via /v1/rerank with automatic System One noul fallback.\n")
+	b.WriteString(" or a batch items map (with optional filter=\"all\"|\"any\").\n")
+	b.WriteString("- what_if: Compare 2..16 candidate plans or state scenarios against one shared question rubric to see ranking deltas and choice flips.\n")
+	b.WriteString("- rerank: Rank 1..256 candidate strings or JSON records against a query via /v1/rerank with automatic System One noul fallback.\n")
 	b.WriteString("- list_deciders: Inspect configured model tiers, media capabilities")
 	if !cfg.LockTiers {
 		b.WriteString(", and live upstream decision models")
 	}
 	b.WriteString(".\n\n")
 	b.WriteString("Rules:\n")
-	b.WriteString("- Batch independent checks into one questions map instead of making sequential single-question calls.\n")
+	b.WriteString("- Batch independent checks into one questions map (or items map with filter=\"all\"|\"any\") instead of making sequential single-question calls.\n")
 	if !cfg.MediaEnabled() {
 		b.WriteString("- Media inputs are disabled on this server; evaluate structured text in state only.\n")
 	} else {
@@ -71,7 +71,8 @@ func serverInstructions(cfg config.Config, ffmpegAvailable bool) string {
 		b.WriteString(wavOnlyAudioHint(mods, ffmpegAvailable))
 		b.WriteString("\n")
 	}
-	b.WriteString("- Respect uncertain=true answers (when confidence is below min_confidence): escalate, ask for missing context, or retry with model=\"accurate\".\n")
+	b.WriteString("- Respect uncertain=true answers and uncertain_ids (when confidence falls below min_confidence): during retrieval or triage, inspect the full source or retry with model=\"accurate\"; on action or safety gates, stop and ask the user.\n")
+	b.WriteString("- On upstream errors, HTTP 429/5xx, or timeouts, do not retry (transient 429/529 retries already ran): proceed from your own reading for advisory text triage/rerank and say what-if was unavailable, or fail closed on action gates and unread media. Fix invalid tool arguments at most once.\n")
 
 	tiers := cfg.ConfiguredTierNames()
 	if len(tiers) > 0 {

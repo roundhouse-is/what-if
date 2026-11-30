@@ -12,17 +12,22 @@ All structured map and array arguments (`questions`, `items`, `scenarios`, `medi
 
 ## `decide`
 
-Evaluate one `state` (with optional `media` file paths) or a batch map of `items` against 1 to 400 typed questions in a single pass.
+Use after search or retrieval to filter or tag candidate items against criteria, to inspect out-of-band media, or before acting to gate one `state` against 1 to 400 typed questions in a single pass.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `state` | `string \| object \| array \| null` | Conditional | Required unless `items` or `media` is non-empty |
+| `state` | `string \| object \| array \| null` | Conditional | Evaluation subject, or shared context (`{"item": record, "context": state}`) when `items` is provided; required unless `items` or `media` is non-empty |
 | `questions` | `map<id, Question>` | Yes | Keys are local labels; 1 to 400 questions |
 | `media` | `array<string \| {path, kind?}>` | No | Omitted from `decide`/`what_if` schemas on text-only servers (`media_modalities = []` or all transports disabled). Advertises only active transports (local `media_roots` unless `[]`/`none`, `media://<id>` when `enable_media_upload = true`, allowlisted `https://` when `allow_remote_media = true`), restricts `kind` enum to configured `media_modalities`, and notes 16 kHz mono `.wav` when `ffmpeg` is absent |
-| `items` | `map<id, any>` | No | Batch records (up to `max_items`); sent as `{"item": record, "context": state?}` |
+| `items` | `map<id, any>` | No | Batch records (strings or structured JSON objects, up to `max_items`); sent as `{"item": record, "context": state?}` |
+| `filter` | `"all" \| "any"` | No | Optional batch filter when `items` and at least one `noul` question are provided. Evaluates Kleene 3-valued logic over `noul` questions and returns compact `matched` items (with `confidence` and all question `answers`, including `choice`/`score` tags), `uncertain_ids`, and `dropped_count` instead of `results` |
 | `model` | `string` | No | Omit for auto (`fast`, or `omni` when `tiers.omni` and audio/video are active); accepts tier names or raw model ID (unless locked) |
 | `min_confidence` | `number` | No | Override abstention floor in `[0, 1]` |
 | `cache_key` | `string` | No | Mapped to standard `prompt_cache_key` on `/v1/decisions` |
+
+Filter behavior (`filter` over `noul` questions):
+- `filter: "all"`: matches items where every `noul` question is confidently true; drops items where any `noul` question is confidently false; lists remaining borderline items in `uncertain_ids`.
+- `filter: "any"`: matches items where at least one `noul` question is confidently true; drops items where every `noul` question is confidently false; lists remaining borderline items in `uncertain_ids`.
 
 Question kinds:
 - `noul`: `{type: "noul", instructions, criteria?: {true?, false?}, min_confidence?}`
@@ -42,19 +47,25 @@ Evaluate 2 to 16 named counterfactual scenarios against one shared `questions` r
 | `model` | `string` | No | Default model or tier for scenarios that omit `model` |
 | `min_confidence` | `number` | No | Call-level abstention floor |
 
-Returns per-scenario enriched answers plus a `comparison` map summarizing `min`, `max`, `max_delta`, and high-to-low `ranking` for `noul`/`score`, and `picks`, `flipped`, and `min_margin` for `choice`.
+Returns per-scenario enriched answers plus a `comparison` map summarizing `min`, `max`, `max_delta`, and high-to-low `ranking` for `noul`/`score`, and `picks`, `flipped`, and `min_margin` for `choice`, alongside top-level `model`, `tier`, `usage`, and `meta.latency_ms`.
 
 ## `rerank`
 
-Rank candidate documents against a query. Calls `POST /v1/rerank` directly and falls back on HTTP `404`/`405`/`501` to chunked 64-document `noul` checks on `POST /v1/systemone`.
+Rank candidate strings or structured JSON objects against a query after search or retrieval. Calls `POST /v1/rerank` directly and falls back on HTTP `404`/`405`/`501` to chunked 64-document `noul` checks on `POST /v1/systemone`.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `query` | `string` | Yes | Query or rubric |
-| `documents` | `string[]` | Yes | 1 to 256 candidate strings |
+| `query` | `string` | Yes | Query string or rubric |
+| `documents` | `Array<string \| object>` | Yes | 1 to 256 candidate strings or structured JSON objects (objects serialize deterministically with key order preserved) |
 | `top_n` | `integer` | No | Limit returned results |
 | `return_documents` | `boolean` | No | Defaults to `false` to preserve agent context |
 | `model` | `string` | No | Target model or tier |
+
+## Response telemetry envelope
+
+All tool responses (`decide` single, `decide` batch/filter, `what_if`, and `rerank`) normalize top-level `model`, `tier` (when resolved via a configured tier), `usage` (`input_tokens`, `output_tokens`, `total_tokens`), and `meta.latency_ms`.
+
+Upstream HTTP `429` and `529` responses are retried internally with backoff (`MaxRetries = 3`); exhausted retries append `(retries exhausted after N attempts; do not retry)` so callers do not trigger retry spirals.
 
 ## `list_deciders`
 

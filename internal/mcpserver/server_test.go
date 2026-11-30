@@ -852,7 +852,7 @@ func TestMCPModalitySchemasAndEnforcement(t *testing.T) {
 	}
 }
 
-func TestMCPStructuredRerankAndUsage(t *testing.T) {
+func TestMCPFilterAndStructuredRerankAndUsage(t *testing.T) {
 	var seenRerankDocs []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -909,12 +909,30 @@ func TestMCPStructuredRerankAndUsage(t *testing.T) {
 	srv := New(decide.NewService(cfg))
 	go func() { _ = srv.Run(ctx, st) }()
 
-	client := mcp.NewClient(&mcp.Implementation{Name: "rerank-obj-test", Version: "1.0.0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "feature-test", Version: "1.0.0"}, nil)
 	session, err := client.Connect(ctx, ct, nil)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	defer func() { _ = session.Close() }()
+
+	toolsRes, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	descs := make(map[string]string, len(toolsRes.Tools))
+	for _, tl := range toolsRes.Tools {
+		descs[tl.Name] = tl.Description
+	}
+	if !strings.Contains(descs["decide"], "after search or retrieval") || !strings.Contains(descs["decide"], "filter") {
+		t.Fatalf("expected usage triggers in decide description, got %q", descs["decide"])
+	}
+	if !strings.Contains(descs["what_if"], "counterfactual") {
+		t.Fatalf("expected counterfactual guidance in what_if description, got %q", descs["what_if"])
+	}
+	if !strings.Contains(descs["rerank"], "after search or retrieval") {
+		t.Fatalf("expected retrieval trigger in rerank description, got %q", descs["rerank"])
+	}
 
 	// 1. decide with items + filter="all" returns compact matched + uncertain_ids + dropped_count + usage/tier/latency.
 	decRes, err := session.CallTool(ctx, &mcp.CallToolParams{
@@ -984,7 +1002,7 @@ func TestMCPStructuredRerankAndUsage(t *testing.T) {
 		t.Fatalf("expected meta.latency_ms on rerank, got %+v", rrMeta)
 	}
 
-	// rerank rejects non-string/non-object items.
+	// 3. rerank rejects non-string/non-object items.
 	badRR, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "rerank",
 		Arguments: map[string]any{

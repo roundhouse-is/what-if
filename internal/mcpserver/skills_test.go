@@ -14,6 +14,7 @@ import (
 
 	"github.com/roundhouse-is/what-if/internal/config"
 	"github.com/roundhouse-is/what-if/internal/decide"
+	"github.com/roundhouse-is/what-if/skills"
 )
 
 func TestBundledSkillOverMCP(t *testing.T) {
@@ -309,5 +310,43 @@ func TestServerInstructionsModalitiesAndLocalOptOut(t *testing.T) {
 				t.Fatalf("unexpected local transport in %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestSkillAndInstructionsGuidance(t *testing.T) {
+	rawSkill, err := skills.FS.ReadFile("what-if/SKILL.md")
+	if err != nil {
+		t.Fatalf("read embedded SKILL.md: %v", err)
+	}
+	skillText := string(rawSkill)
+	for _, want := range []string{
+		"after search or retrieval",
+		"filter",
+		"uncertain_ids",
+		"full document",
+		"429",
+		"5xx",
+		"do not retry",
+		"fail closed",
+		"own reading",
+	} {
+		if !strings.Contains(strings.ToLower(skillText), strings.ToLower(want)) {
+			t.Fatalf("SKILL.md missing guidance %q", want)
+		}
+	}
+
+	cfg := config.Default()
+	cfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+	inst := ServerInstructions(cfg)
+	for _, want := range []string{
+		"after search or retrieval",
+		"filter",
+		"full source",
+		"429",
+		"5xx",
+	} {
+		if !strings.Contains(strings.ToLower(inst), strings.ToLower(want)) {
+			t.Fatalf("ServerInstructions missing guidance %q:\n%s", want, inst)
+		}
 	}
 }
