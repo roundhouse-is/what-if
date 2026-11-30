@@ -76,6 +76,7 @@ type WhatIfRequest struct {
 	Questions     *wire.OrderedMap[wire.Question]
 	Model         string
 	MinConfidence *float64
+	Escalate      *bool
 }
 
 // ScenarioResult holds the evaluated decision output for one scenario.
@@ -170,6 +171,7 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 				Questions:     req.Questions,
 				Model:         model,
 				MinConfidence: req.MinConfidence,
+				Escalate:      req.Escalate,
 			})
 			if err != nil {
 				errs[idx] = fmt.Errorf("scenario %q: %w", key, err)

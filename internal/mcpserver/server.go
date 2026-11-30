@@ -99,7 +99,7 @@ func handleDecide(svc *decide.Service) mcp.ToolHandler {
 		if err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
-		if err := rejectUnknownKeys(raw, "state", "media", "items", "questions", "filter", "model", "min_confidence", "cache_key"); err != nil {
+		if err := rejectUnknownKeys(raw, "state", "media", "items", "questions", "filter", "model", "min_confidence", "escalate", "cache_key"); err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
 
@@ -140,6 +140,11 @@ func handleDecide(svc *decide.Service) mcp.ToolHandler {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid min_confidence: %w", err)), nil
 			}
 		}
+		if v, ok := raw["escalate"]; ok {
+			if err := json.Unmarshal(v, &dr.Escalate); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid escalate: %w", err)), nil
+			}
+		}
 		if v, ok := raw["cache_key"]; ok {
 			if err := json.Unmarshal(v, &dr.CacheKey); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid cache_key: %w", err)), nil
@@ -164,7 +169,7 @@ func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
 		if err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
-		if err := rejectUnknownKeys(raw, "base_state", "scenarios", "questions", "model", "min_confidence"); err != nil {
+		if err := rejectUnknownKeys(raw, "base_state", "scenarios", "questions", "model", "min_confidence", "escalate"); err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
 
@@ -193,6 +198,11 @@ func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
 		if v, ok := raw["min_confidence"]; ok {
 			if err := json.Unmarshal(v, &wr.MinConfidence); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid min_confidence: %w", err)), nil
+			}
+		}
+		if v, ok := raw["escalate"]; ok {
+			if err := json.Unmarshal(v, &wr.Escalate); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid escalate: %w", err)), nil
 			}
 		}
 
@@ -435,6 +445,10 @@ func buildDecideSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
 			"maximum":     1,
 			"description": "Optional abstention threshold in [0, 1].",
 		},
+		"escalate": map[string]any{
+			"type":        "boolean",
+			"description": "Optional override for tier cascading: true escalates uncertain answers to tiers.accurate (or tier escalate_to), false disables configured tier escalation.",
+		},
 		"cache_key": map[string]any{
 			"type":        "string",
 			"description": "Optional prefix cache key forwarded as prompt_cache_key on /v1/decisions.",
@@ -488,6 +502,10 @@ func buildWhatIfSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
 				"minimum":     0,
 				"maximum":     1,
 				"description": "Optional abstention threshold in [0, 1].",
+			},
+			"escalate": map[string]any{
+				"type":        "boolean",
+				"description": "Optional override for tier cascading across scenarios.",
 			},
 		},
 	}

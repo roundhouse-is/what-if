@@ -195,14 +195,17 @@ func (u Usage) Normalized() Usage {
 
 // ReplyMeta holds non-fatal diagnostics extracted from upstream HTTP responses.
 type ReplyMeta struct {
-	Wire          string   `json:"wire"`
-	Endpoint      string   `json:"endpoint,omitempty"`
-	RequestID     string   `json:"request_id,omitempty"`
-	LatencyMS     float64  `json:"latency_ms"`
-	Calibrated    bool     `json:"calibrated"`
-	Warnings      []string `json:"warnings,omitempty"`
-	DroppedFields []string `json:"dropped_fields,omitempty"`
-	ScoreKind     string   `json:"score_kind,omitempty"`
+	Wire               string   `json:"wire"`
+	Endpoint           string   `json:"endpoint,omitempty"`
+	RequestID          string   `json:"request_id,omitempty"`
+	LatencyMS          float64  `json:"latency_ms"`
+	Calibrated         bool     `json:"calibrated"`
+	Warnings           []string `json:"warnings,omitempty"`
+	DroppedFields      []string `json:"dropped_fields,omitempty"`
+	ScoreKind          string   `json:"score_kind,omitempty"`
+	Escalated          bool     `json:"escalated,omitempty"`
+	InitialTier        string   `json:"initial_tier,omitempty"`
+	EscalatedQuestions []string `json:"escalated_questions,omitempty"`
 }
 
 // Reply is the normalized response across all decision wires.

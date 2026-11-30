@@ -16,6 +16,7 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 	var baseStateSpec string
 	var scenarioSpecs []string
 	var qf questionFlags
+	var ef escalateFlags
 	var minConf float64
 	var failUncertain bool
 	var jsonOut bool
@@ -41,6 +42,10 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			escOpt, err := ef.resolve()
+			if err != nil {
+				return err
+			}
 
 			req := decide.WhatIfRequest{
 				BaseState:    baseVal,
@@ -48,6 +53,7 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 				Scenarios:    scenarios,
 				Questions:    qs,
 				Model:        flags.Model,
+				Escalate:     escOpt,
 			}
 			if cmd.Flags().Changed("min-confidence") {
 				req.MinConfidence = &minConf
@@ -77,6 +83,7 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 	f.StringVar(&baseStateSpec, "base-state", "", "Shared baseline state string, JSON, @filepath, or '-' for stdin")
 	f.StringArrayVar(&scenarioSpecs, "scenario", nil, "Candidate scenario: name=@file or name=value (repeatable, 2..16)")
 	addQuestionFlags(cmd, &qf)
+	addEscalateFlags(cmd, &ef)
 	f.Float64Var(&minConf, "min-confidence", 0, "Override abstention confidence threshold [0, 1]")
 	f.BoolVar(&failUncertain, "fail-uncertain", false, "Exit with code 2 if any answer has uncertain=true")
 	f.BoolVar(&jsonOut, "json", false, "Emit JSON output")

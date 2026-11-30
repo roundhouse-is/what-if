@@ -366,3 +366,63 @@ func TestCLIRerankStructuredDocsAndTelemetry(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIAskEscalateFlags(t *testing.T) {
+	dir := t.TempDir()
+	var seenModels []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		seenModels = append(seenModels, req.Model)
+		p := 0.54
+		if req.Model == "clef-27b" {
+			p = 0.95
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   req.Model,
+			"answers": map[string]any{"ok": map[string]any{"type": "noul", "noul": p}},
+			"usage":   map[string]int64{"input_tokens": 10, "output_tokens": 0},
+		})
+	}))
+	defer upstream.Close()
+
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfgBody := "base_url = \"" + upstream.URL + "\"\nwire = \"systemone\"\nmin_confidence = 0.70\n" +
+		"[tiers.fast]\nmodel = \"clef-flash\"\nescalate_to = \"accurate\"\n" +
+		"[tiers.accurate]\nmodel = \"clef-27b\"\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) (string, error) {
+		cmd := NewRootCmd()
+		var out, errBuf bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs(append([]string{"--config", cfgPath}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	// --no-escalate prevents hitting accurate even with escalate_to configured.
+	_, err := run("ask", "--state", "ambiguous", "--noul", "ok=Safe?", "--no-escalate", "--fail-uncertain")
+	var exitErr *ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 2 || !slices.Equal(seenModels, []string{"clef-flash"}) {
+		t.Fatalf("expected ExitError(2) with only fast call, err=%v models=%v", err, seenModels)
+	}
+
+	// Conflicting flags error cleanly.
+	if _, err := run("ask", "--state", "ambiguous", "--noul", "ok=Safe?", "--escalate", "--no-escalate"); err == nil {
+		t.Fatal("expected error combining --escalate and --no-escalate")
+	}
+
+	// Default with escalate_to succeeds via accurate.
+	seenModels = nil
+	out, err := run("ask", "--state", "ambiguous", "--noul", "ok=Safe?", "--fail-uncertain", "--json")
+	if err != nil || !slices.Equal(seenModels, []string{"clef-flash", "clef-27b"}) || !strings.Contains(out, `"escalated": true`) {
+		t.Fatalf("expected escalated success, err=%v models=%v out=%s", err, seenModels, out)
+	}
+}

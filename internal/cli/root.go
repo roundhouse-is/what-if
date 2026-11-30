@@ -201,6 +201,32 @@ func looksJSONLiteral(s string) bool {
 	return (s[0] >= '0' && s[0] <= '9') || s[0] == '-'
 }
 
+type escalateFlags struct {
+	Escalate   bool
+	NoEscalate bool
+}
+
+func addEscalateFlags(cmd *cobra.Command, ef *escalateFlags) {
+	f := cmd.Flags()
+	f.BoolVar(&ef.Escalate, "escalate", false, "Escalate uncertain answers to accurate tier (or tier escalate_to)")
+	f.BoolVar(&ef.NoEscalate, "no-escalate", false, "Disable configured tier escalation")
+}
+
+func (ef escalateFlags) resolve() (*bool, error) {
+	if ef.Escalate && ef.NoEscalate {
+		return nil, errors.New("cannot combine --escalate and --no-escalate")
+	}
+	if ef.Escalate {
+		v := true
+		return &v, nil
+	}
+	if ef.NoEscalate {
+		v := false
+		return &v, nil
+	}
+	return nil, nil
+}
+
 type questionFlags struct {
 	Noul          []string
 	Choice        []string

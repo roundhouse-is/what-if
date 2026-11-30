@@ -62,13 +62,15 @@ func (d Duration) MarshalText() ([]byte, error) {
 
 // TierConfig configures one semantic model tier (fast, accurate, or omni).
 type TierConfig struct {
-	Model         string   `toml:"model"`
-	BaseURL       string   `toml:"base_url"`
-	APIKey        string   `toml:"api_key"`
-	APIKeyEnv     string   `toml:"api_key_env"`
-	APIKeyFile    string   `toml:"api_key_file"`
-	Wire          string   `toml:"wire"`
-	MinConfidence *float64 `toml:"min_confidence"`
+	Model             string   `toml:"model"`
+	BaseURL           string   `toml:"base_url"`
+	APIKey            string   `toml:"api_key"`
+	APIKeyEnv         string   `toml:"api_key_env"`
+	APIKeyFile        string   `toml:"api_key_file"`
+	Wire              string   `toml:"wire"`
+	MinConfidence     *float64 `toml:"min_confidence"`
+	EscalateTo        string   `toml:"escalate_to"`
+	EscalateMinMargin *float64 `toml:"escalate_min_margin"`
 }
 
 // AuthConfig configures optional OAuth 2.1 resource server auth and caller upstream key pass-through.
@@ -160,12 +162,14 @@ func (c Config) HTTPAuthEnabled() bool {
 
 // ResolvedTarget is the concrete endpoint and model selected for a decision call.
 type ResolvedTarget struct {
-	Model         string
-	Tier          string
-	BaseURL       string
-	APIKey        string
-	Wire          string
-	MinConfidence float64
+	Model             string
+	Tier              string
+	BaseURL           string
+	APIKey            string
+	Wire              string
+	MinConfidence     float64
+	EscalateTo        string
+	EscalateMinMargin *float64
 }
 
 // Default returns baseline runtime configuration.
@@ -446,6 +450,21 @@ func applyEnv(cfg *Config) error {
 	setTierModel("accurate", "WHAT_IF_MODEL_ACCURATE")
 	setTierModel("omni", "WHAT_IF_MODEL_OMNI")
 
+	if v, ok := os.LookupEnv("WHAT_IF_ESCALATE_TO"); ok && strings.TrimSpace(v) != "" {
+		tc := cfg.Tiers["fast"]
+		tc.EscalateTo = strings.ToLower(strings.TrimSpace(v))
+		cfg.Tiers["fast"] = tc
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_ESCALATE_MIN_MARGIN"); ok && strings.TrimSpace(v) != "" {
+		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_ESCALATE_MIN_MARGIN %q: %w", v, err)
+		}
+		tc := cfg.Tiers["fast"]
+		tc.EscalateMinMargin = &f
+		cfg.Tiers["fast"] = tc
+	}
+
 	return nil
 }
 
@@ -668,17 +687,57 @@ func (c *Config) Validate() error {
 		}
 		tc.BaseURL = strings.TrimRight(strings.TrimSpace(tc.BaseURL), "/")
 		tc.Wire = strings.ToLower(strings.TrimSpace(tc.Wire))
+		tc.EscalateTo = strings.ToLower(strings.TrimSpace(tc.EscalateTo))
 		if tc.Wire != "" && !isValidWire(tc.Wire) {
 			return fmt.Errorf("invalid wire %q for tier %s", tc.Wire, name)
 		}
 		if tc.MinConfidence != nil && (*tc.MinConfidence < 0 || *tc.MinConfidence > 1) {
 			return fmt.Errorf("tiers.%s.min_confidence must be in [0, 1], got %g", name, *tc.MinConfidence)
 		}
+		if tc.EscalateMinMargin != nil && (*tc.EscalateMinMargin < 0 || *tc.EscalateMinMargin > 1) {
+			return fmt.Errorf("tiers.%s.escalate_min_margin must be in [0, 1], got %g", name, *tc.EscalateMinMargin)
+		}
+		if tc.EscalateTo != "" {
+			if !slices.Contains(TierOrder, tc.EscalateTo) {
+				return fmt.Errorf("tiers.%s.escalate_to %q is not a valid tier", name, tc.EscalateTo)
+			}
+			if tc.EscalateTo == name {
+				return fmt.Errorf("tiers.%s.escalate_to cannot reference itself", name)
+			}
+			if !c.HasTier(tc.EscalateTo) {
+				return fmt.Errorf("tiers.%s.escalate_to target tier %q has no model configured", name, tc.EscalateTo)
+			}
+		}
 		c.Tiers[name] = tc
+	}
+	if err := c.validateEscalationGraph(); err != nil {
+		return err
 	}
 
 	if err := c.Auth.validate(); err != nil {
 		return err
+	}
+	return nil
+}
+
+func (c Config) validateEscalationGraph() error {
+	for _, start := range TierOrder {
+		if _, ok := c.Tiers[start]; !ok {
+			continue
+		}
+		visited := map[string]bool{start: true}
+		cur := c.Tiers[start].EscalateTo
+		for cur != "" {
+			if visited[cur] {
+				return fmt.Errorf("tier escalation cycle detected at %q", cur)
+			}
+			visited[cur] = true
+			tc, ok := c.Tiers[cur]
+			if !ok {
+				break
+			}
+			cur = tc.EscalateTo
+		}
 	}
 	return nil
 }
@@ -973,12 +1032,14 @@ func (c Config) ResolveTarget(requestedModel string, hasAudioOrVideo bool) (Reso
 			minConf = *tc.MinConfidence
 		}
 		return ResolvedTarget{
-			Model:         tc.Model,
-			Tier:          name,
-			BaseURL:       baseURL,
-			APIKey:        apiKey,
-			Wire:          wire,
-			MinConfidence: minConf,
+			Model:             tc.Model,
+			Tier:              name,
+			BaseURL:           baseURL,
+			APIKey:            apiKey,
+			Wire:              wire,
+			MinConfidence:     minConf,
+			EscalateTo:        tc.EscalateTo,
+			EscalateMinMargin: tc.EscalateMinMargin,
 		}, true
 	}
 
@@ -1040,13 +1101,20 @@ func (c Config) Redacted() map[string]any {
 		if tc.MinConfidence != nil {
 			minConf = *tc.MinConfidence
 		}
-		tiers[name] = map[string]any{
+		tierView := map[string]any{
 			"model":          tc.Model,
 			"base_url":       firstNonEmpty(tc.BaseURL, c.BaseURL),
 			"wire":           firstNonEmpty(tc.Wire, c.Wire),
 			"api_key_set":    tc.APIKey != "" || c.APIKey != "",
 			"min_confidence": minConf,
 		}
+		if tc.EscalateTo != "" {
+			tierView["escalate_to"] = tc.EscalateTo
+		}
+		if tc.EscalateMinMargin != nil {
+			tierView["escalate_min_margin"] = *tc.EscalateMinMargin
+		}
+		tiers[name] = tierView
 	}
 
 	return map[string]any{

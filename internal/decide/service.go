@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"math"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/roundhouse-is/what-if/internal/config"
@@ -120,6 +122,7 @@ type DecideRequest struct {
 	Filter        string
 	Model         string
 	MinConfidence *float64
+	Escalate      *bool
 	CacheKey      string
 }
 
@@ -135,14 +138,16 @@ type DecideResult struct {
 
 // BatchMeta summarizes aggregated batch item execution.
 type BatchMeta struct {
-	Model        string  `json:"model"`
-	Tier         string  `json:"tier,omitempty"`
-	ItemCount    int     `json:"item_count"`
-	FailedCount  int     `json:"failed_count"`
-	InputTokens  int64   `json:"input_tokens"`
-	OutputTokens int64   `json:"output_tokens"`
-	TotalTokens  int64   `json:"total_tokens"`
-	LatencyMS    float64 `json:"latency_ms"`
+	Model          string   `json:"model"`
+	Tier           string   `json:"tier,omitempty"`
+	ItemCount      int      `json:"item_count"`
+	FailedCount    int      `json:"failed_count"`
+	EscalatedCount int      `json:"escalated_count,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
+	InputTokens    int64    `json:"input_tokens"`
+	OutputTokens   int64    `json:"output_tokens"`
+	TotalTokens    int64    `json:"total_tokens"`
+	LatencyMS      float64  `json:"latency_ms"`
 }
 
 // FilteredItem holds compact per-item output when batch filter mode is active.
@@ -234,15 +239,21 @@ func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideRe
 	if err != nil {
 		return DecideResult{}, err
 	}
+	plan, err := s.resolveEscalationPlan(ctx, target, req.Escalate, hasAV)
+	if err != nil {
+		return DecideResult{}, err
+	}
 
-	reply, err := s.Wire.Decide(ctx, target, wire.Ask{
+	started := time.Now()
+	ask := wire.Ask{
 		Model:     target.Model,
 		State:     req.State,
 		HasState:  req.HasState,
 		Media:     parts,
 		Questions: req.Questions,
 		CacheKey:  req.CacheKey,
-	})
+	}
+	reply, err := s.Wire.Decide(ctx, target, ask)
 	if err != nil {
 		return DecideResult{}, err
 	}
@@ -257,14 +268,19 @@ func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideRe
 	if answeredModel == "" {
 		answeredModel = target.Model
 	}
-	return DecideResult{
+	res := DecideResult{
 		Model:      answeredModel,
 		Tier:       target.Tier,
 		Calibrated: reply.Meta.Calibrated,
 		Answers:    enriched,
 		Usage:      reply.Usage,
 		Meta:       reply.Meta,
-	}, nil
+	}
+	res, _, err = s.applyEscalation(ctx, plan, ask, req.MinConfidence, res, started)
+	if err != nil {
+		return DecideResult{}, err
+	}
+	return res, nil
 }
 
 func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDecideResult, error) {
@@ -291,6 +307,10 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	if err != nil {
 		return BatchDecideResult{}, err
 	}
+	plan, err := s.resolveEscalationPlan(ctx, target, req.Escalate, hasAV)
+	if err != nil {
+		return BatchDecideResult{}, err
+	}
 	minConf := target.MinConfidence
 	if req.MinConfidence != nil {
 		minConf = *req.MinConfidence
@@ -298,6 +318,8 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 
 	started := time.Now()
 	itemRes := make([]*DecideResult, n)
+	itemAsks := make([]wire.Ask, n)
+	itemStarts := make([]time.Time, n)
 	itemErrs := make([]error, n)
 
 	maxPar := min(s.Cfg.MaxParallel, n)
@@ -319,18 +341,21 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 				return
 			}
 
+			itemStarts[idx] = time.Now()
 			statePayload := map[string]any{"item": rec}
 			if req.HasState && req.State != nil {
 				statePayload["context"] = req.State
 			}
-			reply, rerr := s.Wire.Decide(ctx, target, wire.Ask{
+			ask := wire.Ask{
 				Model:     target.Model,
 				State:     statePayload,
 				HasState:  true,
 				Media:     parts,
 				Questions: req.Questions,
 				CacheKey:  req.CacheKey,
-			})
+			}
+			itemAsks[idx] = ask
+			reply, rerr := s.Wire.Decide(ctx, target, ask)
 			if rerr != nil {
 				itemErrs[idx] = rerr
 				return
@@ -351,6 +376,62 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	}
 	wg.Wait()
 
+	var escalatedCount atomic.Int64
+	skippedEscalation := false
+	if plan.hasTarget || plan.skipWarning != "" {
+		var retryIdxs []int
+		for i := range req.Items.Entries {
+			if itemErrs[i] != nil || itemRes[i] == nil {
+				continue
+			}
+			if req.Filter != "" {
+				outcome, _ := evaluateFilterItem(req.Questions, itemRes[i].Answers, req.Filter)
+				if outcome != filterUncertain {
+					continue
+				}
+			}
+			if collectRetryQuestions(req.Questions, itemRes[i].Answers, plan.minMargin).Len() > 0 {
+				retryIdxs = append(retryIdxs, i)
+			}
+		}
+
+		if plan.skipWarning != "" && len(retryIdxs) > 0 {
+			skippedEscalation = true
+			for _, idx := range retryIdxs {
+				if !slices.Contains(itemRes[idx].Meta.Warnings, plan.skipWarning) {
+					itemRes[idx].Meta.Warnings = append(itemRes[idx].Meta.Warnings, plan.skipWarning)
+				}
+			}
+		} else if plan.hasTarget && len(retryIdxs) > 0 {
+			var escWG sync.WaitGroup
+			for _, idx := range retryIdxs {
+				escWG.Add(1)
+				go func(itemIdx int) {
+					defer escWG.Done()
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-ctx.Done():
+						itemErrs[itemIdx] = ctx.Err()
+						itemRes[itemIdx] = nil
+						return
+					}
+					updated, didEsc, eerr := s.applyEscalation(ctx, plan, itemAsks[itemIdx], req.MinConfidence, *itemRes[itemIdx], itemStarts[itemIdx])
+					if eerr != nil {
+						itemErrs[itemIdx] = eerr
+						itemRes[itemIdx] = nil
+						return
+					}
+					itemRes[itemIdx] = &updated
+					if didEsc {
+						escalatedCount.Add(1)
+					}
+				}(idx)
+			}
+			escWG.Wait()
+		}
+	}
+
 	outResults := wire.NewOrderedMap[DecideResult]()
 	outErrors := wire.NewOrderedMap[string]()
 	var inTok, outTok, totalTok int64
@@ -370,7 +451,7 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 			inTok += res.Usage.InputTokens
 			outTok += res.Usage.OutputTokens
 			totalTok += res.Usage.TotalTokens
-			if res.Model != "" {
+			if res.Model != "" && !res.Meta.Escalated {
 				lastModel = res.Model
 			}
 			if !res.Calibrated {
@@ -390,14 +471,18 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	}.Normalized()
 	latency := float64(time.Since(started).Microseconds()) / 1000.0
 	meta := BatchMeta{
-		Model:        lastModel,
-		Tier:         target.Tier,
-		ItemCount:    n,
-		FailedCount:  failed,
-		InputTokens:  usage.InputTokens,
-		OutputTokens: usage.OutputTokens,
-		TotalTokens:  usage.TotalTokens,
-		LatencyMS:    math.Round(latency*100) / 100,
+		Model:          lastModel,
+		Tier:           target.Tier,
+		ItemCount:      n,
+		FailedCount:    failed,
+		EscalatedCount: int(escalatedCount.Load()),
+		InputTokens:    usage.InputTokens,
+		OutputTokens:   usage.OutputTokens,
+		TotalTokens:    usage.TotalTokens,
+		LatencyMS:      math.Round(latency*100) / 100,
+	}
+	if skippedEscalation {
+		meta.Warnings = appendUniqueString(meta.Warnings, plan.skipWarning)
 	}
 
 	if req.Filter != "" {
@@ -594,10 +679,12 @@ func (s *Service) resolveTarget(ctx context.Context, requestedModel string, hasA
 
 // TierView shows resolved tier configuration without secrets.
 type TierView struct {
-	Name          string  `json:"name"`
-	Model         string  `json:"model"`
-	Wire          string  `json:"wire"`
-	MinConfidence float64 `json:"min_confidence"`
+	Name              string   `json:"name"`
+	Model             string   `json:"model"`
+	Wire              string   `json:"wire"`
+	MinConfidence     float64  `json:"min_confidence"`
+	EscalateTo        string   `json:"escalate_to,omitempty"`
+	EscalateMinMargin *float64 `json:"escalate_min_margin,omitempty"`
 }
 
 // MediaCapabilities reports configured media modalities, transports, and audio transcoding support.
@@ -643,10 +730,12 @@ func (s *Service) ListDeciders(ctx context.Context, includeUpstream bool) (ListD
 			w = tc.Wire
 		}
 		out.Tiers = append(out.Tiers, TierView{
-			Name:          name,
-			Model:         tc.Model,
-			Wire:          w,
-			MinConfidence: minConf,
+			Name:              name,
+			Model:             tc.Model,
+			Wire:              w,
+			MinConfidence:     minConf,
+			EscalateTo:        tc.EscalateTo,
+			EscalateMinMargin: tc.EscalateMinMargin,
 		})
 	}
 

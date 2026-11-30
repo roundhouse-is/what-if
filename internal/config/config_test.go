@@ -567,3 +567,74 @@ remote_media_allow_hosts = ["cdn.example.com"]
 		}
 	}
 }
+
+func TestTierEscalationConfigValidationAndEnv(t *testing.T) {
+	clearWhatIfEnv(t)
+
+	dir := t.TempDir()
+	tomlPath := filepath.Join(dir, "esc.toml")
+	tomlData := `
+base_url = "http://127.0.0.1:7700"
+
+[tiers.fast]
+model = "clef-flash"
+escalate_to = "accurate"
+escalate_min_margin = 0.15
+
+[tiers.accurate]
+model = "clef-27b"
+`
+	if err := os.WriteFile(tomlPath, []byte(tomlData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load valid escalation config: %v", err)
+	}
+	target, err := cfg.ResolveTarget("fast", false)
+	if err != nil {
+		t.Fatalf("ResolveTarget(fast): %v", err)
+	}
+	if target.EscalateTo != "accurate" || target.EscalateMinMargin == nil || *target.EscalateMinMargin != 0.15 {
+		t.Fatalf("unexpected resolved escalation target: %+v", target)
+	}
+
+	redTiers := cfg.Redacted()["tiers"].(map[string]any)
+	fastView := redTiers["fast"].(map[string]any)
+	if fastView["escalate_to"] != "accurate" || fastView["escalate_min_margin"] != 0.15 {
+		t.Fatalf("unexpected Redacted tier escalation view: %+v", fastView)
+	}
+
+	// Env overrides for WHAT_IF_ESCALATE_TO and WHAT_IF_ESCALATE_MIN_MARGIN.
+	t.Setenv("WHAT_IF_MODEL", "clef-flash")
+	t.Setenv("WHAT_IF_MODEL_ACCURATE", "clef-27b")
+	t.Setenv("WHAT_IF_ESCALATE_TO", "accurate")
+	t.Setenv("WHAT_IF_ESCALATE_MIN_MARGIN", "0.22")
+	envCfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load env escalation config: %v", err)
+	}
+	if envCfg.Tiers["fast"].EscalateTo != "accurate" || *envCfg.Tiers["fast"].EscalateMinMargin != 0.22 {
+		t.Fatalf("unexpected env escalation config: %+v", envCfg.Tiers["fast"])
+	}
+
+	// Invalid graphs: self-reference, unknown tier, missing target model, cycle, bad margin.
+	clearWhatIfEnv(t)
+	badConfigs := []string{
+		"[tiers.fast]\nmodel = \"f\"\nescalate_to = \"fast\"\n",
+		"[tiers.fast]\nmodel = \"f\"\nescalate_to = \"huge\"\n",
+		"[tiers.fast]\nmodel = \"f\"\nescalate_to = \"accurate\"\n",
+		"[tiers.fast]\nmodel = \"f\"\nescalate_to = \"accurate\"\n[tiers.accurate]\nmodel = \"a\"\nescalate_to = \"fast\"\n",
+		"[tiers.fast]\nmodel = \"f\"\nescalate_min_margin = 1.5\n",
+	}
+	for _, body := range badConfigs {
+		p := filepath.Join(dir, "bad-esc.toml")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(p); err == nil {
+			t.Fatalf("expected validation error for:\n%s", body)
+		}
+	}
+}

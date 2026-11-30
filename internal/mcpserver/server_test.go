@@ -1017,3 +1017,88 @@ func TestMCPFilterAndStructuredRerankAndUsage(t *testing.T) {
 		t.Fatalf("expected IsError=true for numeric rerank document")
 	}
 }
+
+func TestMCPDecideEscalateOverride(t *testing.T) {
+	var accCalls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		p := 0.55
+		if req.Model == "clef-27b" {
+			accCalls++
+			p = 0.93
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   req.Model,
+			"answers": map[string]any{"q": map[string]any{"type": "noul", "noul": p}},
+			"usage":   map[string]int64{"input_tokens": 12, "output_tokens": 0},
+		})
+	}))
+	defer upstream.Close()
+
+	cfg := config.Default()
+	cfg.BaseURL = upstream.URL
+	cfg.Wire = "systemone"
+	cfg.MinConfidence = 0.70
+	cfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+	cfg.Tiers["accurate"] = config.TierConfig{Model: "clef-27b"}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ct, st := mcp.NewInMemoryTransports()
+	srv := New(decide.NewService(cfg))
+	go func() { _ = srv.Run(ctx, st) }()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "esc-test", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	// Default without escalate -> stays on fast, uncertain=true.
+	noEscRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"state":     "edge case",
+			"questions": map[string]any{"q": map[string]any{"type": "noul", "instructions": "Safe?"}},
+		},
+	})
+	if err != nil || noEscRes.IsError {
+		t.Fatalf("decide default failed: err=%v text=%s", err, toolText(noEscRes))
+	}
+	if accCalls != 0 {
+		t.Fatalf("expected 0 accurate calls by default, got %d", accCalls)
+	}
+
+	// escalate=true escalates to accurate.
+	escRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"state":     "edge case",
+			"questions": map[string]any{"q": map[string]any{"type": "noul", "instructions": "Safe?"}},
+			"escalate":  true,
+		},
+	})
+	if err != nil || escRes.IsError {
+		t.Fatalf("decide escalate=true failed: err=%v text=%s", err, toolText(escRes))
+	}
+	var doc struct {
+		Tier string `json:"tier"`
+		Meta struct {
+			Escalated   bool   `json:"escalated"`
+			InitialTier string `json:"initial_tier"`
+		} `json:"meta"`
+		Answers map[string]struct {
+			Uncertain     bool   `json:"uncertain"`
+			EscalatedFrom string `json:"escalated_from"`
+		} `json:"answers"`
+	}
+	mustDecodeToolJSON(t, escRes, &doc)
+	if accCalls != 1 || doc.Tier != "accurate" || !doc.Meta.Escalated || doc.Meta.InitialTier != "fast" || doc.Answers["q"].EscalatedFrom != "fast" || doc.Answers["q"].Uncertain {
+		t.Fatalf("unexpected MCP escalation response: accCalls=%d doc=%+v", accCalls, doc)
+	}
+}
