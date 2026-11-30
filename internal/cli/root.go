@@ -77,6 +77,7 @@ func newRootWithFlags() (*cobra.Command, *PersistentFlags) {
 		newAskCmd(flags),
 		newCompareCmd(flags),
 		newFilterCmd(flags),
+		newEvalCmd(flags),
 		newRerankCmd(flags),
 		newModelsCmd(flags),
 		newDoctorCmd(flags),
