@@ -163,6 +163,8 @@ type Config struct {
 	Auth                     AuthConfig            `toml:"auth"`
 	Cache                    CacheConfig           `toml:"cache"`
 	ModelOverride            string                `toml:"-"`
+	PackDirs                 []string              `toml:"pack_dirs"`
+	LockPacks                bool                  `toml:"lock_packs"`
 	RecordPath               string                `toml:"-"`
 	ReplayPath               string                `toml:"-"`
 	NoCache                  bool                  `toml:"-"`
@@ -277,6 +279,9 @@ func Load(explicitPath string) (Config, error) {
 			if md.IsDefined("media_modalities") && len(cfg.MediaModalities) == 0 {
 				cfg.MediaModalities = []string{}
 			}
+			if md.IsDefined("pack_dirs") && len(cfg.PackDirs) == 0 {
+				cfg.PackDirs = []string{}
+			}
 			cfg.ConfigPath = path
 		}
 	}
@@ -329,6 +334,31 @@ func applyEnv(cfg *Config) error {
 			return fmt.Errorf("invalid WHAT_IF_LOCK_TIERS %q: %w", v, err)
 		}
 		cfg.LockTiers = b
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_LOCK_PACKS"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_LOCK_PACKS %q: %w", v, err)
+		}
+		cfg.LockPacks = b
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_PACK_DIRS"); ok && strings.TrimSpace(v) != "" {
+		trimmed := strings.TrimSpace(v)
+		if strings.EqualFold(trimmed, "none") {
+			cfg.PackDirs = []string{}
+		} else {
+			dirs := filepath.SplitList(v)
+			cleaned := make([]string, 0, len(dirs))
+			for _, d := range dirs {
+				d = strings.TrimSpace(d)
+				if d != "" {
+					cleaned = append(cleaned, d)
+				}
+			}
+			if len(cleaned) > 0 {
+				cfg.PackDirs = cleaned
+			}
+		}
 	}
 	if v, ok := os.LookupEnv("WHAT_IF_ENABLE_SPANS"); ok && strings.TrimSpace(v) != "" {
 		b, err := strconv.ParseBool(strings.TrimSpace(v))
@@ -703,6 +733,9 @@ func (c *Config) Validate() error {
 	if err := c.normalizeMediaRoots(); err != nil {
 		return err
 	}
+	if err := c.normalizePackDirs(); err != nil {
+		return err
+	}
 	if c.MediaModalities != nil {
 		mods, err := parseMediaModalities(c.MediaModalities)
 		if err != nil {
@@ -950,12 +983,33 @@ func (c *Config) normalizeMediaRoots() error {
 		c.MediaRoots = []string{"."}
 		return nil
 	}
-	if len(c.MediaRoots) == 0 {
+	norm, err := normalizeDirList(c.MediaRoots, "media_roots")
+	if err != nil {
+		return err
+	}
+	c.MediaRoots = norm
+	return nil
+}
+
+func (c *Config) normalizePackDirs() error {
+	if c.PackDirs == nil {
 		return nil
 	}
-	cleaned := make([]string, 0, len(c.MediaRoots))
+	norm, err := normalizeDirList(c.PackDirs, "pack_dirs")
+	if err != nil {
+		return err
+	}
+	c.PackDirs = norm
+	return nil
+}
+
+func normalizeDirList(raw []string, fieldName string) ([]string, error) {
+	if len(raw) == 0 {
+		return raw, nil
+	}
+	cleaned := make([]string, 0, len(raw))
 	hasNone := false
-	for _, r := range c.MediaRoots {
+	for _, r := range raw {
 		trimmed := strings.TrimSpace(r)
 		if trimmed == "" {
 			continue
@@ -968,15 +1022,27 @@ func (c *Config) normalizeMediaRoots() error {
 	}
 	switch {
 	case hasNone && len(cleaned) > 0:
-		return errors.New(`cannot combine "none" with paths in media_roots`)
+		return nil, fmt.Errorf(`cannot combine "none" with paths in %s`, fieldName)
 	case hasNone:
-		c.MediaRoots = []string{}
+		return []string{}, nil
 	case len(cleaned) == 0:
-		return errors.New("media_roots contains only empty entries")
+		return nil, fmt.Errorf("%s contains only empty entries", fieldName)
 	default:
-		c.MediaRoots = cleaned
+		return cleaned, nil
 	}
-	return nil
+}
+
+// EffectivePackDirs returns configured pack search directories (never nil).
+func (c Config) EffectivePackDirs() []string {
+	if c.PackDirs != nil {
+		return slices.Clone(c.PackDirs)
+	}
+	out := make([]string, 0, 2)
+	if cfgPath := DefaultConfigPath(); cfgPath != "" {
+		out = append(out, filepath.Join(filepath.Dir(cfgPath), "packs"))
+	}
+	out = append(out, filepath.Join(".", ".what-if", "packs"))
+	return out
 }
 
 func parseMediaModalities(raw []string) ([]string, error) {
@@ -1205,6 +1271,8 @@ func (c Config) Redacted() map[string]any {
 		"min_confidence":               c.MinConfidence,
 		"allow_models":                 c.AllowModels,
 		"lock_tiers":                   c.LockTiers,
+		"pack_dirs":                    c.EffectivePackDirs(),
+		"lock_packs":                   c.LockPacks,
 		"enable_spans":                 c.EnableSpans,
 		"media_roots":                  c.MediaRoots,
 		"local_media_enabled":          c.LocalMediaEnabled(),

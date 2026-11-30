@@ -16,6 +16,8 @@ type EnrichedAnswer struct {
 	Confidence    *float64                  `json:"confidence,omitempty"`
 	Top2Margin    *float64                  `json:"top2_margin,omitempty"`
 	Uncertain     bool                      `json:"uncertain"`
+	Skipped       bool                      `json:"skipped,omitempty"`
+	SkippedReason string                    `json:"skipped_reason,omitempty"`
 	EscalatedFrom string                    `json:"escalated_from,omitempty"`
 	Legend        *wire.OrderedMap[string]  `json:"legend,omitempty"`
 	Probabilities *wire.OrderedMap[float64] `json:"probabilities,omitempty"`

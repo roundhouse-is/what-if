@@ -51,6 +51,13 @@ func (s *Service) resolveEscalationPlan(ctx context.Context, initialTarget confi
 		}, nil
 	}
 
+	if !slices.Contains(config.TierOrder, desired) {
+		return escalationPlan{}, fmt.Errorf("escalation target %q must be a tier (fast, accurate, or omni)", desired)
+	}
+	if !s.Cfg.HasTier(desired) {
+		return escalationPlan{}, fmt.Errorf("escalation target tier %q has no model configured", desired)
+	}
+
 	escTarget, err := s.resolveTarget(ctx, desired, hasAV)
 	if err != nil {
 		return escalationPlan{}, err
@@ -77,7 +84,7 @@ func collectRetryQuestions(qs *wire.OrderedMap[wire.Question], answers *wire.Ord
 	}
 	for _, entry := range qs.Entries {
 		ans, ok := answers.Get(entry.Key)
-		if !ok || ans.Refused {
+		if !ok || ans.Refused || ans.Skipped {
 			continue
 		}
 		shouldRetry := ans.Uncertain || (ans.Type == "noul" && ans.Noul != nil && *ans.Noul == 0.5)
@@ -98,8 +105,12 @@ func (s *Service) applyEscalation(
 	reqMinConf *float64,
 	res DecideResult,
 	started time.Time,
+	checkAnswers *wire.OrderedMap[EnrichedAnswer],
 ) (DecideResult, bool, error) {
-	retryQs := collectRetryQuestions(ask.Questions, res.Answers, plan.minMargin)
+	if checkAnswers == nil {
+		checkAnswers = res.Answers
+	}
+	retryQs := collectRetryQuestions(ask.Questions, checkAnswers, plan.minMargin)
 	if retryQs.Len() == 0 {
 		return res, false, nil
 	}

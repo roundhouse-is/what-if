@@ -713,3 +713,77 @@ max_bytes = 4096
 		}
 	}
 }
+
+func TestPackDirsAndLockPacksConfig(t *testing.T) {
+	clearWhatIfEnv(t)
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+
+	defCfg := Default()
+	wantDefaults := []string{
+		filepath.Join(xdg, "what-if", "packs"),
+		filepath.Join(".", ".what-if", "packs"),
+	}
+	if !slices.Equal(defCfg.EffectivePackDirs(), wantDefaults) {
+		t.Fatalf("default EffectivePackDirs() = %v, want %v", defCfg.EffectivePackDirs(), wantDefaults)
+	}
+
+	dir := t.TempDir()
+	emptyTOML := filepath.Join(dir, "empty-packs.toml")
+	if err := os.WriteFile(emptyTOML, []byte("pack_dirs = []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptyCfg, err := Load(emptyTOML)
+	if err != nil {
+		t.Fatalf("Load empty pack_dirs: %v", err)
+	}
+	if emptyCfg.EffectivePackDirs() == nil || len(emptyCfg.EffectivePackDirs()) != 0 {
+		t.Fatalf("expected empty non-nil PackDirs for pack_dirs = [], got %#v", emptyCfg.EffectivePackDirs())
+	}
+
+	noneTOML := filepath.Join(dir, "none-packs.toml")
+	if err := os.WriteFile(noneTOML, []byte("pack_dirs = [\"none\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noneCfg, err := Load(noneTOML)
+	if err != nil {
+		t.Fatalf("Load none pack_dirs: %v", err)
+	}
+	if len(noneCfg.EffectivePackDirs()) != 0 {
+		t.Fatalf("expected 0 EffectivePackDirs for [\"none\"], got %v", noneCfg.EffectivePackDirs())
+	}
+
+	badCfg := Default()
+	badCfg.PackDirs = []string{"none", filepath.Join(dir, "custom")}
+	if err := badCfg.Validate(); err == nil {
+		t.Fatal("expected error combining \"none\" with a directory in pack_dirs")
+	}
+
+	d1 := filepath.Join(dir, "d1")
+	d2 := filepath.Join(dir, "d2")
+	t.Setenv("WHAT_IF_PACK_DIRS", d1+string(filepath.ListSeparator)+d2)
+	t.Setenv("WHAT_IF_LOCK_PACKS", "true")
+	envCfg, err := Load(emptyTOML)
+	if err != nil {
+		t.Fatalf("Load env pack overrides: %v", err)
+	}
+	if !envCfg.LockPacks {
+		t.Fatal("expected WHAT_IF_LOCK_PACKS=true to enable LockPacks")
+	}
+	if !slices.Equal(envCfg.EffectivePackDirs(), []string{d1, d2}) {
+		t.Fatalf("env EffectivePackDirs() = %v, want [%s %s]", envCfg.EffectivePackDirs(), d1, d2)
+	}
+	red := envCfg.Redacted()
+	if red["lock_packs"] != true {
+		t.Fatalf("expected Redacted()[\"lock_packs\"]=true, got %v", red["lock_packs"])
+	}
+
+	t.Setenv("WHAT_IF_PACK_DIRS", "none")
+	envNoneCfg, err := Load(emptyTOML)
+	if err != nil {
+		t.Fatalf("Load WHAT_IF_PACK_DIRS=none: %v", err)
+	}
+	if len(envNoneCfg.EffectivePackDirs()) != 0 {
+		t.Fatalf("expected empty EffectivePackDirs for WHAT_IF_PACK_DIRS=none, got %v", envNoneCfg.EffectivePackDirs())
+	}
+}

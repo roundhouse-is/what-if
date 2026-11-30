@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/roundhouse-is/what-if/internal/media"
+	"github.com/roundhouse-is/what-if/internal/pack"
 	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
@@ -75,6 +76,8 @@ type WhatIfRequest struct {
 	IncludeBaseline *bool
 	Scenarios       *wire.OrderedMap[ScenarioInput]
 	Questions       *wire.OrderedMap[wire.Question]
+	Pack            string
+	PackSpec        *pack.Pack
 	Model           string
 	MinConfidence   *float64
 	Escalate        *bool
@@ -86,6 +89,7 @@ type ScenarioResult struct {
 	Tier           string                           `json:"tier,omitempty"`
 	Calibrated     bool                             `json:"calibrated"`
 	UncertainCount int                              `json:"uncertain_count"`
+	Pack           *pack.Outcome                    `json:"pack,omitempty"`
 	Answers        *wire.OrderedMap[EnrichedAnswer] `json:"answers"`
 	Usage          wire.Usage                       `json:"usage"`
 	Warnings       []string                         `json:"warnings,omitempty"`
@@ -126,6 +130,7 @@ type WhatIfMeta struct {
 type WhatIfResult struct {
 	Model       string                               `json:"model"`
 	Tier        string                               `json:"tier,omitempty"`
+	Pack        *pack.Outcome                        `json:"pack,omitempty"`
 	Baseline    *ScenarioResult                      `json:"baseline,omitempty"`
 	Scenarios   *wire.OrderedMap[ScenarioResult]     `json:"scenarios"`
 	Comparison  *wire.OrderedMap[QuestionComparison] `json:"comparison"`
@@ -139,7 +144,11 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 	if req.MinConfidence != nil && (*req.MinConfidence < 0 || *req.MinConfidence > 1) {
 		return WhatIfResult{}, fmt.Errorf("min_confidence must be in [0, 1], got %g", *req.MinConfidence)
 	}
-	if err := ValidateQuestions(s.Cfg, req.Questions); err != nil {
+	packRun, err := s.resolvePackSetup(req.Pack, req.PackSpec, req.Questions, req.Model, req.MinConfidence, req.Escalate)
+	if err != nil {
+		return WhatIfResult{}, err
+	}
+	if err := ValidateQuestions(s.Cfg, packRun.questions); err != nil {
 		return WhatIfResult{}, err
 	}
 	if req.Scenarios == nil || req.Scenarios.Len() < MinWhatIfScenarios || req.Scenarios.Len() > MaxWhatIfScenarios {
@@ -175,6 +184,23 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 	sem := make(chan struct{}, maxPar)
 	var wg sync.WaitGroup
 
+	makeDecideReq := func(state any, hasState bool, scMedia []media.Input, scModel string) DecideRequest {
+		m := scModel
+		if m == "" {
+			m = packRun.model
+		}
+		return DecideRequest{
+			State:         state,
+			HasState:      hasState,
+			Media:         scMedia,
+			PackSpec:      packRun.spec,
+			Questions:     packRun.questions,
+			Model:         m,
+			MinConfidence: packRun.minConf,
+			Escalate:      packRun.escalate,
+		}
+	}
+
 	if evalBaseline {
 		wg.Add(1)
 		go func() {
@@ -186,14 +212,7 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 				baseErr = ctx.Err()
 				return
 			}
-			res, err := s.decideSingle(ctx, DecideRequest{
-				State:         cloneJSON(req.BaseState),
-				HasState:      true,
-				Questions:     req.Questions,
-				Model:         req.Model,
-				MinConfidence: req.MinConfidence,
-				Escalate:      req.Escalate,
-			})
+			res, err := s.decideSingle(ctx, makeDecideReq(cloneJSON(req.BaseState), true, nil, ""))
 			if err != nil {
 				baseErr = fmt.Errorf("baseline: %w", err)
 				return
@@ -220,19 +239,7 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 				errs[idx] = fmt.Errorf("scenario %q: %w", key, err)
 				return
 			}
-			model := sc.Model
-			if model == "" {
-				model = req.Model
-			}
-			res, err := s.decideSingle(ctx, DecideRequest{
-				State:         state,
-				HasState:      hasState,
-				Media:         sc.Media,
-				Questions:     req.Questions,
-				Model:         model,
-				MinConfidence: req.MinConfidence,
-				Escalate:      req.Escalate,
-			})
+			res, err := s.decideSingle(ctx, makeDecideReq(state, hasState, sc.Media, sc.Model))
 			if err != nil {
 				errs[idx] = fmt.Errorf("scenario %q: %w", key, err)
 				return
@@ -272,12 +279,13 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, 
 	}
 	totalUsage = totalUsage.Normalized()
 
-	comp := buildComparison(req.Questions, outScenarios, baseResult)
-	sens := buildSensitivity(req.Questions, outScenarios, baseResult)
+	comp := buildComparison(packRun.questions, outScenarios, baseResult)
+	sens := buildSensitivity(packRun.questions, outScenarios, baseResult)
 	latency := float64(time.Since(started).Microseconds()) / 1000.0
 	return WhatIfResult{
 		Model:       strings.Join(models, ","),
 		Tier:        strings.Join(tiers, ","),
+		Pack:        packRun.spec.OutcomeHeader(),
 		Baseline:    baseResult,
 		Scenarios:   outScenarios,
 		Comparison:  comp,
@@ -316,6 +324,7 @@ func toScenarioResult(res DecideResult) ScenarioResult {
 		Tier:           res.Tier,
 		Calibrated:     res.Calibrated,
 		UncertainCount: uncertainCount,
+		Pack:           res.Pack,
 		Answers:        res.Answers,
 		Usage:          res.Usage,
 		Warnings:       res.Meta.Warnings,
@@ -413,6 +422,9 @@ func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordered
 		var hasBase bool
 		if baseline != nil && baseline.Answers != nil {
 			baseAns, hasBase = baseline.Answers.Get(qid)
+			if hasBase && baseAns.Skipped {
+				hasBase = false
+			}
 		}
 
 		switch qType {
@@ -440,7 +452,7 @@ func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordered
 
 			for _, scEntry := range scenarios.Entries {
 				ans, ok := scEntry.Value.Answers.Get(qid)
-				if !ok {
+				if !ok || ans.Skipped {
 					continue
 				}
 				var vPtr *float64
@@ -504,7 +516,7 @@ func buildComparison(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordered
 			}
 			for _, scEntry := range scenarios.Entries {
 				ans, ok := scEntry.Value.Answers.Get(qid)
-				if !ok {
+				if !ok || ans.Skipped {
 					continue
 				}
 				picks.Set(scEntry.Key, ans.Choice)
@@ -556,7 +568,7 @@ func buildSensitivity(qs *wire.OrderedMap[wire.Question], scenarios *wire.Ordere
 			q := qEntry.Value
 			baseAns, okBase := baseline.Answers.Get(qid)
 			scAns, okSc := scEntry.Value.Answers.Get(qid)
-			if !okBase || !okSc {
+			if !okBase || !okSc || baseAns.Skipped || scAns.Skipped {
 				continue
 			}
 

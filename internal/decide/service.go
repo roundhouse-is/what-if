@@ -16,6 +16,7 @@ import (
 
 	"github.com/roundhouse-is/what-if/internal/config"
 	"github.com/roundhouse-is/what-if/internal/media"
+	"github.com/roundhouse-is/what-if/internal/pack"
 	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
@@ -45,6 +46,7 @@ type Service struct {
 	Loader          media.Loader
 	Wire            *wire.Client
 	FFmpegAvailable bool
+	Packs           *pack.Registry
 }
 
 // NewService constructs a Service wired with default media loader and HTTP client from cfg.
@@ -79,8 +81,19 @@ func NewService(cfg config.Config) *Service {
 				Timeout: cfg.FFmpegTimeout.Duration,
 			},
 		},
-		Wire: wire.NewClient(cfg.Timeout.Duration),
+		Wire:  wire.NewClient(cfg.Timeout.Duration),
+		Packs: pack.EmptyRegistry(),
 	}
+}
+
+// InitPacks loads decision packs from configured directories into s.Packs.
+func (s *Service) InitPacks() error {
+	reg, err := pack.LoadDirs(s.Cfg.EffectivePackDirs(), s.Cfg.EnableSpans)
+	if err != nil {
+		return err
+	}
+	s.Packs = reg
+	return nil
 }
 
 // InitUploadStore initializes the ephemeral media upload store when enable_media_upload is enabled.
@@ -142,6 +155,8 @@ type DecideRequest struct {
 	HasState      bool
 	Media         []media.Input
 	Items         *wire.OrderedMap[any]
+	Pack          string
+	PackSpec      *pack.Pack
 	Questions     *wire.OrderedMap[wire.Question]
 	Filter        string
 	Model         string
@@ -155,6 +170,7 @@ type DecideResult struct {
 	Model      string                           `json:"model"`
 	Tier       string                           `json:"tier,omitempty"`
 	Calibrated bool                             `json:"calibrated"`
+	Pack       *pack.Outcome                    `json:"pack,omitempty"`
 	Answers    *wire.OrderedMap[EnrichedAnswer] `json:"answers"`
 	Usage      wire.Usage                       `json:"usage"`
 	Meta       wire.ReplyMeta                   `json:"meta"`
@@ -177,6 +193,7 @@ type BatchMeta struct {
 // FilteredItem holds compact per-item output when batch filter mode is active.
 type FilteredItem struct {
 	Confidence float64                          `json:"confidence"`
+	Pack       *pack.Outcome                    `json:"pack,omitempty"`
 	Answers    *wire.OrderedMap[EnrichedAnswer] `json:"answers"`
 }
 
@@ -201,30 +218,45 @@ func (s *Service) Decide(ctx context.Context, req DecideRequest) (*DecideResult,
 	if req.MinConfidence != nil && (*req.MinConfidence < 0 || *req.MinConfidence > 1) {
 		return nil, nil, fmt.Errorf("min_confidence must be in [0, 1], got %g", *req.MinConfidence)
 	}
-	if err := ValidateQuestions(s.Cfg, req.Questions); err != nil {
+
+	packRun, err := s.resolvePackSetup(req.Pack, req.PackSpec, req.Questions, req.Model, req.MinConfidence, req.Escalate)
+	if err != nil {
+		return nil, nil, err
+	}
+	effReq := req
+	effReq.PackSpec = packRun.spec
+	effReq.Questions = packRun.questions
+	effReq.Model = packRun.model
+	effReq.MinConfidence = packRun.minConf
+	effReq.Escalate = packRun.escalate
+
+	if err := ValidateQuestions(s.Cfg, effReq.Questions); err != nil {
 		return nil, nil, err
 	}
 
-	filterMode := strings.ToLower(strings.TrimSpace(req.Filter))
+	filterMode := strings.ToLower(strings.TrimSpace(effReq.Filter))
 	if filterMode != "" {
 		if filterMode != "all" && filterMode != "any" {
-			return nil, nil, fmt.Errorf("filter must be \"all\" or \"any\", got %q", req.Filter)
+			return nil, nil, fmt.Errorf("filter must be \"all\" or \"any\", got %q", effReq.Filter)
 		}
-		if req.Items == nil || req.Items.Len() == 0 {
+		if effReq.Items == nil || effReq.Items.Len() == 0 {
 			return nil, nil, errors.New("filter requires a non-empty items map")
 		}
-		if countNoulQuestions(req.Questions) == 0 {
+		if countNoulQuestions(effReq.Questions) == 0 {
 			return nil, nil, fmt.Errorf("filter mode %q requires at least one noul question", filterMode)
 		}
 	}
-	req.Filter = filterMode
+	effReq.Filter = filterMode
 
-	if req.Items != nil && req.Items.Len() > 0 {
-		batch, err := s.decideBatch(ctx, req)
-		return nil, &batch, err
+	if effReq.Items != nil && effReq.Items.Len() > 0 {
+		batch, err := s.decideBatch(ctx, effReq)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, &batch, nil
 	}
 
-	res, err := s.decideSingle(ctx, req)
+	res, err := s.decideSingle(ctx, effReq)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -263,6 +295,7 @@ func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideRe
 	if err != nil {
 		return DecideResult{}, err
 	}
+	applyPackTargetOverrides(&target, req.PackSpec, req.Escalate)
 	plan, err := s.resolveEscalationPlan(ctx, target, req.Escalate, hasAV)
 	if err != nil {
 		return DecideResult{}, err
@@ -282,10 +315,7 @@ func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideRe
 		return DecideResult{}, err
 	}
 
-	minConf := target.MinConfidence
-	if req.MinConfidence != nil {
-		minConf = *req.MinConfidence
-	}
+	minConf := effectiveTargetMinConfidence(target.MinConfidence, req.MinConfidence)
 
 	enriched := EnrichReply(reply, req.Questions, minConf)
 	answeredModel := reply.Model
@@ -300,9 +330,17 @@ func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideRe
 		Usage:      reply.Usage,
 		Meta:       reply.Meta,
 	}
-	res, _, err = s.applyEscalation(ctx, plan, ask, req.MinConfidence, res, started)
+	escMask := res.Answers
+	if req.PackSpec != nil {
+		escMask = cloneEnrichedAnswers(res.Answers)
+		applyPackWhenMask(req.PackSpec, escMask)
+	}
+	res, _, err = s.applyEscalation(ctx, plan, ask, req.MinConfidence, res, started, escMask)
 	if err != nil {
 		return DecideResult{}, err
+	}
+	if req.PackSpec != nil {
+		applyPackMaskAndVerdict(req.PackSpec, &res)
 	}
 	return res, nil
 }
@@ -331,13 +369,15 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	if err != nil {
 		return BatchDecideResult{}, err
 	}
+	applyPackTargetOverrides(&target, req.PackSpec, req.Escalate)
 	plan, err := s.resolveEscalationPlan(ctx, target, req.Escalate, hasAV)
 	if err != nil {
 		return BatchDecideResult{}, err
 	}
-	minConf := target.MinConfidence
-	if req.MinConfidence != nil {
-		minConf = *req.MinConfidence
+	minConf := effectiveTargetMinConfidence(target.MinConfidence, req.MinConfidence)
+
+	if req.PackSpec != nil && req.PackSpec.HasStage2() {
+		return s.decideBatchFunnel(ctx, req, req.PackSpec, parts, target, plan, minConf)
 	}
 
 	started := time.Now()
@@ -408,13 +448,18 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 			if itemErrs[i] != nil || itemRes[i] == nil {
 				continue
 			}
+			escMask := itemRes[i].Answers
+			if req.PackSpec != nil {
+				escMask = cloneEnrichedAnswers(itemRes[i].Answers)
+				applyPackWhenMask(req.PackSpec, escMask)
+			}
 			if req.Filter != "" {
-				outcome, _ := EvaluateFilterItem(req.Questions, itemRes[i].Answers, req.Filter)
+				outcome, _ := EvaluateFilterItem(req.Questions, escMask, req.Filter)
 				if outcome != FilterUncertain {
 					continue
 				}
 			}
-			if collectRetryQuestions(req.Questions, itemRes[i].Answers, plan.minMargin).Len() > 0 {
+			if collectRetryQuestions(req.Questions, escMask, plan.minMargin).Len() > 0 {
 				retryIdxs = append(retryIdxs, i)
 			}
 		}
@@ -440,7 +485,12 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 						itemRes[itemIdx] = nil
 						return
 					}
-					updated, didEsc, eerr := s.applyEscalation(ctx, plan, itemAsks[itemIdx], req.MinConfidence, *itemRes[itemIdx], itemStarts[itemIdx])
+					escMask := itemRes[itemIdx].Answers
+					if req.PackSpec != nil {
+						escMask = cloneEnrichedAnswers(itemRes[itemIdx].Answers)
+						applyPackWhenMask(req.PackSpec, escMask)
+					}
+					updated, didEsc, eerr := s.applyEscalation(ctx, plan, itemAsks[itemIdx], req.MinConfidence, *itemRes[itemIdx], itemStarts[itemIdx], escMask)
 					if eerr != nil {
 						itemErrs[itemIdx] = eerr
 						itemRes[itemIdx] = nil
@@ -456,6 +506,22 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 		}
 	}
 
+	return s.buildBatchResultFromItems(ctx, req, req.PackSpec, target, n, started, int(escalatedCount.Load()), skippedEscalation, plan.skipWarning, itemRes, itemErrs)
+}
+
+func (s *Service) buildBatchResultFromItems(
+	ctx context.Context,
+	req DecideRequest,
+	p *pack.Pack,
+	target config.ResolvedTarget,
+	n int,
+	started time.Time,
+	escalatedCount int,
+	skippedEscalation bool,
+	skipWarning string,
+	itemRes []*DecideResult,
+	itemErrs []error,
+) (BatchDecideResult, error) {
 	outResults := wire.NewOrderedMap[DecideResult]()
 	outErrors := wire.NewOrderedMap[string]()
 	var inTok, outTok, totalTok int64
@@ -471,6 +537,9 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 		}
 		if itemRes[i] != nil {
 			res := *itemRes[i]
+			if p != nil && res.Pack == nil {
+				applyPackMaskAndVerdict(p, &res)
+			}
 			outResults.Set(entry.Key, res)
 			inTok += res.Usage.InputTokens
 			outTok += res.Usage.OutputTokens
@@ -499,14 +568,14 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 		Tier:           target.Tier,
 		ItemCount:      n,
 		FailedCount:    failed,
-		EscalatedCount: int(escalatedCount.Load()),
+		EscalatedCount: escalatedCount,
 		InputTokens:    usage.InputTokens,
 		OutputTokens:   usage.OutputTokens,
 		TotalTokens:    usage.TotalTokens,
 		LatencyMS:      math.Round(latency*100) / 100,
 	}
-	if skippedEscalation {
-		meta.Warnings = appendUniqueString(meta.Warnings, plan.skipWarning)
+	if skippedEscalation && skipWarning != "" {
+		meta.Warnings = appendUniqueString(meta.Warnings, skipWarning)
 	}
 
 	if req.Filter != "" {
@@ -519,6 +588,7 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 			case FilterMatch:
 				matched.Set(entry.Key, FilteredItem{
 					Confidence: conf,
+					Pack:       entry.Value.Pack,
 					Answers:    entry.Value.Answers,
 				})
 			case FilterUncertain:
@@ -596,6 +666,7 @@ func EvaluateFilterItem(qs *wire.OrderedMap[wire.Question], answers *wire.Ordere
 		hasFalse     bool
 		hasUncertain bool
 		trueCount    int
+		skippedCount int
 		minTrueConf  float64
 		maxTrueConf  float64
 	)
@@ -604,6 +675,10 @@ func EvaluateFilterItem(qs *wire.OrderedMap[wire.Question], answers *wire.Ordere
 			continue
 		}
 		ans, ok := answers.Get(qEntry.Key)
+		if ok && ans.Skipped {
+			skippedCount++
+			continue
+		}
 		if !ok || ans.Refused || ans.Uncertain || ans.Noul == nil || *ans.Noul == 0.5 {
 			hasUncertain = true
 			continue
@@ -644,7 +719,13 @@ func EvaluateFilterItem(qs *wire.OrderedMap[wire.Question], answers *wire.Ordere
 	if hasFalse {
 		return FilterDrop, 0
 	}
-	if hasUncertain || trueCount == 0 {
+	if hasUncertain {
+		return FilterUncertain, 0
+	}
+	if trueCount == 0 {
+		if skippedCount > 0 {
+			return FilterDrop, 0
+		}
 		return FilterUncertain, 0
 	}
 	return FilterMatch, math.Round(minTrueConf*1e6) / 1e6
@@ -730,26 +811,32 @@ type MediaCapabilities struct {
 	FFmpegAvailable bool     `json:"ffmpeg_available"`
 }
 
-// ListDecidersResult lists configured tiers, media capabilities, and optional upstream decision models.
+// ListDecidersResult lists configured tiers, decision packs, media capabilities, and optional upstream decision models.
 type ListDecidersResult struct {
 	Tiers      []TierView        `json:"tiers"`
 	LockTiers  bool              `json:"lock_tiers"`
+	LockPacks  bool              `json:"lock_packs,omitempty"`
+	Packs      []pack.Summary    `json:"packs,omitempty"`
 	Media      MediaCapabilities `json:"media"`
 	Models     []wire.ModelInfo  `json:"models,omitempty"`
 	UpstreamOK bool              `json:"upstream_ok"`
 	Note       string            `json:"note,omitempty"`
 }
 
-// ListDeciders returns configured tiers, server media capabilities, and upstream models when permitted.
+// ListDeciders returns configured tiers, loaded packs, server media capabilities, and upstream models when permitted.
 func (s *Service) ListDeciders(ctx context.Context, includeUpstream bool) (ListDecidersResult, error) {
 	out := ListDecidersResult{
 		LockTiers: s.Cfg.LockTiers,
+		LockPacks: s.Cfg.LockPacks,
 		Media: MediaCapabilities{
 			Enabled:         s.Cfg.MediaEnabled(),
 			Modalities:      s.Cfg.EffectiveMediaModalities(),
 			Transports:      s.Cfg.EffectiveMediaTransports(),
 			FFmpegAvailable: s.FFmpegAvailable,
 		},
+	}
+	if s.Packs != nil {
+		out.Packs = s.Packs.Summaries()
 	}
 	for _, name := range config.TierOrder {
 		tc, ok := s.Cfg.Tiers[name]
