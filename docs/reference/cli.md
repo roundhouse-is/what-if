@@ -15,7 +15,7 @@ tags: [reference, cli, flags]
 | `--config <path>` | Explicit TOML config file path |
 | `--base-url <url>` | Override upstream endpoint base URL |
 | `--wire <mode>` | Override wire (`auto`, `systemone`, `openai`, `openrouter`, `liquid`) |
-| `--model <id-or-tier>` | Override model or semantic tier |
+| `--model <id-or-tier>` | Override model, semantic tier, or `quorum:<name>` |
 | `--media-root <dir>` | Allowed media root directory (repeatable) |
 | `--record <path>` | Record sanitized wire responses to a JSONL VCR cassette |
 | `--replay <path>` | Replay wire responses deterministically offline from a JSONL VCR cassette (disables outbound HTTP) |
@@ -33,8 +33,9 @@ tags: [reference, cli, flags]
 | `what-if eval` | Evaluate empirical calibration (ECE, ACE, Brier, log loss, AURC) and confidence cutoffs over a JSONL dataset | `--dataset` (file or `-`), `--pack`, `--noul`, `--choice`, `--score`, `--questions-file`, `--thresholds`, `--bins`, `--target-accuracy`, `--min-confidence`, `--escalate`, `--no-escalate`, `--max-ece`, `--max-brier`, `--min-coverage`, `--parallel`, `--json` |
 | `what-if lint` | Validate question schemas and decision packs offline (`Q001`-`Q008`) and optionally via model checks (`S001`-`S003`) | `--pack`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--semantic`, `--min-confidence`, `--escalate`, `--no-escalate`, `--strict`, `--json` |
 | `what-if rerank` | Rank documents against a query | `--query`, `--doc`, `--docs-file`, `--top-n`, `--return-documents`, `--json` |
-| `what-if models` | Show configured tiers, loaded decision packs, and live upstream models | `--no-upstream`, `--json` |
+| `what-if models` | Show configured tiers, quorums, loaded decision packs, and live upstream models | `--no-upstream`, `--json` |
 | `what-if doctor` | Validate config, media roots, `ffmpeg`, and upstream connectivity | `--json` |
+| `what-if init` | Emit secret-free MCP host configs, starter `config.toml`, or hook/CI recipes | `--client` (`claude-code`/`claude-desktop`/`opencode`/`cursor`/`codex`/`mcp-json`/`config-toml`), `--transport` (`stdio`/`http`), `--recipe` (`pre-tool-use`/`pre-commit`/`github-actions`), `--server-url`, `--output`, `--write`, `--force`, `--doctor` |
 | `what-if version` | Print build version, commit, and timestamp | None |
 
 `--pack <name-or-path>` loads a Decision Pack from `pack_dirs` or an explicit `.toml`/`.json` path and is mutually exclusive with `--noul`, `--choice`, `--score`, `--span`, and `--questions-file`.

@@ -22,7 +22,7 @@ Use after search or retrieval to filter or tag candidate items against criteria,
 | `media` | `array<string \| {path, kind?}>` | No | Omitted from `decide`/`what_if` schemas on text-only servers (`media_modalities = []` or all transports disabled). Advertises only active transports (local `media_roots` unless `[]`/`none`, `media://<id>` when `enable_media_upload = true`, allowlisted `https://` when `allow_remote_media = true`), restricts `kind` enum to configured `media_modalities`, and notes 16 kHz mono `.wav` when `ffmpeg` is absent |
 | `items` | `map<id, any>` | No | Batch records (strings or structured JSON objects, up to `max_items`); sent as `{"item": record, "context": state?}` |
 | `filter` | `"all" \| "any"` | No | Optional batch filter when `items` and at least one `noul` question are provided. Evaluates Kleene 3-valued logic over `noul` questions and returns compact `matched` items (with `confidence` and all question `answers`, including `choice`/`score` tags), `uncertain_ids`, and `dropped_count` instead of `results` |
-| `model` | `string` | No | Omit for auto (`fast`, or `omni` when `tiers.omni` and audio/video are active); accepts tier names or raw model ID (unless locked) |
+| `model` | `string` | No | Omit for auto (`fast`, or `omni` when `tiers.omni` and audio/video are active); accepts tier names, configured `quorum:<name>` ensembles, or raw model ID (unless locked) |
 | `min_confidence` | `number` | No | Override abstention floor in `[0, 1]` |
 | `escalate` | `boolean` | No | Override tier cascading: `true` escalates uncertain answers (non-refused) to `tiers.accurate` or tier `escalate_to`; `false` disables configured escalation |
 | `cache_key` | `string` | No | Mapped to standard `prompt_cache_key` on `/v1/decisions` |
@@ -48,7 +48,7 @@ Evaluate 2 to 16 named counterfactual scenarios against one shared `questions` r
 | `scenarios` | `map<id, Scenario>` | Yes | 2 to 16 entries; each `{state?, patch?, media?, model?}` |
 | `pack` | `string` | Conditional | Named Decision Pack from `pack_dirs` (mutually exclusive with `questions`; required when `lock_packs = true`) |
 | `questions` | `map<id, Question>` | Conditional | Shared question rubric when `pack` is omitted |
-| `model` | `string` | No | Default model or tier for scenarios that omit `model` |
+| `model` | `string` | No | Default model, tier, or configured `quorum:<name>` for scenarios that omit `model` |
 | `min_confidence` | `number` | No | Call-level abstention floor |
 | `escalate` | `boolean` | No | Override tier cascading across scenario evaluations |
 
@@ -68,13 +68,13 @@ Rank candidate strings or structured JSON objects against a query after search o
 
 ## Response telemetry envelope
 
-All tool responses (`decide` single, `decide` batch/filter, `what_if`, and `rerank`) normalize top-level `model`, `tier` (when resolved via a configured tier), `usage` (`input_tokens`, `output_tokens`, `total_tokens`), and `meta.latency_ms`. When opt-in tier cascading triggers, escalated answers carry `escalated_from`, `meta.escalated` / `meta.initial_tier` / `meta.escalated_questions` are populated on single results, and `meta.escalated_count` reports re-evaluated items on batches. Local disk cache hits set `meta.cache_hit: true`.
+All tool responses (`decide` single, `decide` batch/filter, `what_if`, and `rerank`) normalize top-level `model`, `tier` (when resolved via a configured tier or `quorum`), `usage` (`input_tokens`, `output_tokens`, `total_tokens`), and `meta.latency_ms`. When opt-in tier cascading triggers, escalated answers carry `escalated_from`, `meta.escalated` / `meta.initial_tier` / `meta.escalated_questions` are populated on single results, and `meta.escalated_count` reports re-evaluated items on batches. When a `quorum:<name>` ensemble runs, `tier` and `meta.wire` are `"quorum"`, each answer adds `disagreement` (normalized base-2 JSD) and `agreement_ratio`, and `meta.quorum` / `meta.quorum_votes` capture individual member responses. Local disk cache hits set `meta.cache_hit: true`.
 
 Upstream HTTP `429` and `529` responses are retried internally with backoff (`MaxRetries = 3`); exhausted retries append `(retries exhausted after N attempts; do not retry)` so callers do not trigger retry spirals.
 
 ## `list_deciders`
 
-List configured semantic tiers (`fast`, `accurate`, `omni`), loaded Decision Pack summaries (`packs`, plus `lock_packs` flag), the server's `media` capability summary (`enabled`, `modalities`, `transports`, `ffmpeg_available`), and, unless `lock_tiers = true`, live decision models from `GET /v1/models` (filtering by `caps.decision` or `capabilities` when Roundhouse metadata is present, with fallback to `/typesafe/v1/models` and `/v1/systemone/models`).
+List configured semantic tiers (`fast`, `accurate`, `omni`), configured multi-model quorums (`quorums`, exposed as `quorum:<name>`), loaded Decision Pack summaries (`packs`, plus `lock_packs` flag), the server's `media` capability summary (`enabled`, `modalities`, `transports`, `ffmpeg_available`), and, unless `lock_tiers = true`, live decision models from `GET /v1/models` (filtering by `caps.decision` or `capabilities` when Roundhouse metadata is present, with fallback to `/typesafe/v1/models` and `/v1/systemone/models`). When `lock_tiers = true`, `decide` and `what_if` accept configured tier names and `quorum:<name>` targets (`rerank` rejects quorum targets).
 
 ## Decision packs and HTTP observability
 

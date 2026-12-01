@@ -124,6 +124,12 @@ min_confidence = 0.75
 model = "clef-omni"
 min_confidence = 0.70
 
+[quorums.deploy_gate]
+members = ["fast", "accurate"]
+min_agreement = "unanimous"
+max_jsd = 0.15
+require_calibrated = true
+
 [auth]
 resource = "https://mcp.example.com/_/mcp"
 issuer = "https://idp.example.com"
@@ -154,6 +160,13 @@ include_text = false
 ```
 
 Each `[tiers.<name>]` section may override `base_url`, `api_key`, `api_key_env`, `api_key_file`, `wire`, `min_confidence`, `escalate_to`, and `escalate_min_margin` independently for heterogeneous backends. Cycles and self-references in `escalate_to` are rejected on load.
+
+Each `[quorums.<name>]` section registers an opt-in parallel ensemble target referenced as `model = "quorum:<name>"` in `decide` and `what_if`:
+
+- `members`: 2 to 5 distinct configured tiers or allowlisted model IDs (nested `quorum:` references are rejected; when `lock_tiers = true`, non-tier members must appear in `allow_models`).
+- `min_agreement`: `"unanimous"` (default; fails closed if any member errors or disagrees) or `"majority"` (tolerates partial failure as long as `floor(K/2)+1` members succeed and agree).
+- `max_jsd`: ceiling in `[0, 1]` on base-2 normalized Jensen-Shannon divergence (default `0.15`); exceeding it flips `uncertain: true`.
+- `require_calibrated`: default `true`; forces `uncertain: true` and warns `quorum_uncalibrated_member` if any member omits calibration.
 
 When `telemetry.metrics_enabled = true`, `GET /_/metrics` shares the same inbound auth middleware as `/_/mcp` unless `telemetry.metrics_public = true`.
 
