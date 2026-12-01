@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.5.0](https://github.com/roundhouse-is/what-if/compare/v0.4.0...v0.5.0) (2026-12-01)
+
+
+### Features
+
+* **audit:** add opt-in NDJSON decision ledger ([2ac2a64](https://github.com/roundhouse-is/what-if/commit/2ac2a6402b3a1254f19aa40474a7d78fbd097761))
+* **cli:** add --span flag and terminal highlights ([10492ee](https://github.com/roundhouse-is/what-if/commit/10492ee13c6e23e2161d1f395bcf7c06b06ba361))
+* **cli:** add streaming what-if filter command ([6d0de68](https://github.com/roundhouse-is/what-if/commit/6d0de68e8bd39f88e878be5dca2af988064236ed))
+* **cli:** add what-if init client and recipe gen ([32290f6](https://github.com/roundhouse-is/what-if/commit/32290f6a3174a865dc05f8511c8d624547bc0353))
+* **decide:** add opt-in tier cascading ([a21e8ce](https://github.com/roundhouse-is/what-if/commit/a21e8ce8c4e540ffacf16fbd74892ea85c116dcf))
+* **decide:** add packs, when masking, and funnel ([7ff0cf1](https://github.com/roundhouse-is/what-if/commit/7ff0cf1eabb7e993656230522971e01c5a2eb029))
+* **eval:** add golden-set calibration evaluator ([c69e6e5](https://github.com/roundhouse-is/what-if/commit/c69e6e5b1457b767a70babcd813ba323f8f17722))
+* **lint:** add question design linter ([12b7091](https://github.com/roundhouse-is/what-if/commit/12b709110e215fd86f9a6ac48d78a304954b9767))
+* **mcp:** expose packs and pack:// resources ([cfe0637](https://github.com/roundhouse-is/what-if/commit/cfe063771d720a35099fe2119a229f212e02737d))
+* **pack:** add TOML/JSON decision packs and expr ([4a3dd54](https://github.com/roundhouse-is/what-if/commit/4a3dd54e147413fb8d09811fb9e5a462d0a2fc18))
+* **quorum:** add opt-in multi-model consensus ([7c9141d](https://github.com/roundhouse-is/what-if/commit/7c9141d0027dcbacd4d8e23171bdb2bc86e42598))
+* **site:** show hooks and filter on the landing ([02ecdbe](https://github.com/roundhouse-is/what-if/commit/02ecdbe30453708c8d4c6b4d5aa45d065235cde2))
+* **skills:** add progressive disclosure references ([5e9adee](https://github.com/roundhouse-is/what-if/commit/5e9adee83428680afda48b3da219c012fe9d68c1))
+* **telemetry:** add /_/metrics and OTLP traces ([c0363fa](https://github.com/roundhouse-is/what-if/commit/c0363fac163dd9711b5277d99f84ed8d65e7cf4a))
+* **what-if:** add baseline deltas and sensitivity ([e3ceb20](https://github.com/roundhouse-is/what-if/commit/e3ceb2099caf5fcfaa7e6afe1bd40f5e7568a42b))
+* **wire:** add VCR record/replay and local cache ([cd59360](https://github.com/roundhouse-is/what-if/commit/cd59360df2d8c7630ef66610fc64952c3294b282))
+
+
+### Documentation
+
+* add usage examples and CLI demo outputs ([c8ec5a9](https://github.com/roundhouse-is/what-if/commit/c8ec5a918fa48a8e3451c3b26f2307802d244555))
+* document cascading, filter, spans, deltas ([0af6d38](https://github.com/roundhouse-is/what-if/commit/0af6d3864a20884bdfdf8cd0a493816c69ca51dd))
+* document packs, metrics, traces, and audit ([3a487dc](https://github.com/roundhouse-is/what-if/commit/3a487dc4bd40235591908b14ab9ce1c8ad853dac))
+* document quorums, init, and hook recipes ([587bdee](https://github.com/roundhouse-is/what-if/commit/587bdee27451bb54924800d74f4a371a2b09d087))
+* document VCR, cache, eval, and lint ([6adab25](https://github.com/roundhouse-is/what-if/commit/6adab250d625ebccce46ac8a76b1f1b045a261ca))
+
 ## [0.4.0](https://github.com/roundhouse-is/what-if/compare/v0.3.0...v0.4.0) (2026-11-30)
 
 
