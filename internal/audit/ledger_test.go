@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -32,7 +33,7 @@ func TestLedgerFileModeRotationAndRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Fatalf("expected mode 0600, got %04o", perm)
 	}
 
@@ -61,7 +62,7 @@ func TestLedgerFileModeRotationAndRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected rotated backup %s.1: %v", path, err)
 	}
-	if perm := backupInfo.Mode().Perm(); perm != 0o600 {
+	if perm := backupInfo.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Fatalf("expected backup mode 0600, got %04o", perm)
 	}
 

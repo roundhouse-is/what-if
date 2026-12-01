@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -157,7 +158,7 @@ func TestInitWriteMergeAtomicBackupAndJSONCRefusal(t *testing.T) {
 		t.Fatalf("backup mismatch: err=%v bak=%q", err, string(bakBytes))
 	}
 	bakInfo, err := os.Stat(mcpPath + ".bak")
-	if err != nil || bakInfo.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && bakInfo.Mode().Perm() != 0o600) {
 		t.Fatalf("expected 0600 backup permissions, got %v err=%v", bakInfo.Mode().Perm(), err)
 	}
 
@@ -289,7 +290,7 @@ func TestInitDoctorStreamIsolationAndRecipes(t *testing.T) {
 				t.Fatalf("write pre-tool-use failed: %v", err)
 			}
 			st, err := os.Stat(scriptPath)
-			if err != nil || st.Mode().Perm() != 0o755 {
+			if err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o755) {
 				t.Fatalf("expected 0755 on written pre-tool-use.sh, got %v err=%v", st.Mode().Perm(), err)
 			}
 			if bashPath, lookErr := exec.LookPath("bash"); lookErr == nil {
