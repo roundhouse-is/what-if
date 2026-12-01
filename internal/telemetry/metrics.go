@@ -88,7 +88,7 @@ func NewRegistry() *Registry {
 	}
 }
 
-// NormalizeTierLabel bounds tier cardinality to fast, accurate, omni, default, or raw.
+// NormalizeTierLabel bounds tier cardinality to fast, accurate, omni, quorum, default, or raw.
 func NormalizeTierLabel(tier string) string {
 	switch strings.ToLower(strings.TrimSpace(tier)) {
 	case "fast":
@@ -97,6 +97,8 @@ func NormalizeTierLabel(tier string) string {
 		return "accurate"
 	case "omni":
 		return "omni"
+	case "quorum":
+		return "quorum"
 	case "":
 		return "default"
 	default:
@@ -131,6 +133,8 @@ func NormalizeWireLabel(wireName string) string {
 		return "openrouter"
 	case "liquid":
 		return "liquid"
+	case "quorum":
+		return "quorum"
 	case "rerank":
 		return "rerank"
 	case "models":

@@ -580,3 +580,58 @@ func TestCLIVCRRecordReplayAndNoCache(t *testing.T) {
 		t.Fatalf("expected rerank replay hit offline, err=%v out=%s", err, rrOut)
 	}
 }
+
+func TestCLIQuorumAskAndModels(t *testing.T) {
+	dir := t.TempDir()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		p := 0.90
+		if req.Model == "m2" {
+			p = 0.88
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   req.Model,
+			"answers": map[string]any{"safe": map[string]any{"type": "noul", "noul": p}},
+			"usage":   map[string]int64{"input_tokens": 5, "output_tokens": 2},
+		})
+	}))
+	defer upstream.Close()
+
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfgBody := "base_url = \"" + upstream.URL + "\"\nwire = \"systemone\"\nmin_confidence = 0.60\n" +
+		"[tiers.fast]\nmodel = \"m1\"\n[tiers.accurate]\nmodel = \"m2\"\n" +
+		"[quorums.gate]\nmembers = [\"fast\", \"accurate\"]\nmin_agreement = \"unanimous\"\nmax_jsd = 0.15\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) (string, error) {
+		cmd := NewRootCmd()
+		var out, errBuf bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs(append([]string{"--config", cfgPath}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	modelsOut, err := run("models", "--no-upstream")
+	if err != nil {
+		t.Fatalf("models failed: %v\n%s", err, modelsOut)
+	}
+	if !strings.Contains(modelsOut, "QUORUMS:") || !strings.Contains(modelsOut, "quorum:gate") {
+		t.Fatalf("expected QUORUMS section in models output:\n%s", modelsOut)
+	}
+
+	askOut, err := run("ask", "--model", "quorum:gate", "--state", "check", "--noul", "safe=Is safe?", "--fail-uncertain")
+	if err != nil {
+		t.Fatalf("ask quorum failed: %v\n%s", err, askOut)
+	}
+	if !strings.Contains(askOut, "quorum=gate  members=2") || !strings.Contains(askOut, "[jsd=") || !strings.Contains(askOut, "agree=100%]") {
+		t.Fatalf("expected quorum header and jsd/agree summary in ask table:\n%s", askOut)
+	}
+}

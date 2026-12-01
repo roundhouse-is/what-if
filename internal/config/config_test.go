@@ -900,3 +900,130 @@ include_text = true
 		t.Fatal("expected error for negative audit.max_bytes")
 	}
 }
+
+func TestQuorumConfigValidationAndResolution(t *testing.T) {
+	clearWhatIfEnv(t)
+	dir := t.TempDir()
+	tomlPath := filepath.Join(dir, "quorum.toml")
+	if err := os.WriteFile(tomlPath, []byte(`
+base_url = "https://primary.example.com"
+api_key = "primary-secret"
+lock_tiers = true
+allow_models = ["judge-special"]
+
+[tiers.fast]
+model = "clef-flash"
+min_confidence = 0.70
+
+[tiers.accurate]
+model = "clef-27b"
+base_url = "https://acc.example.com"
+api_key = "acc-secret"
+min_confidence = 0.80
+
+[quorums.deploy_gate]
+members = ["fast", "accurate", "judge-special"]
+min_agreement = "majority"
+max_jsd = 0.20
+require_calibrated = true
+
+[quorums.default_gate]
+members = ["fast", "accurate"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load quorum config: %v", err)
+	}
+	if !slices.Equal(cfg.ConfiguredQuorumTargets(), []string{"quorum:default_gate", "quorum:deploy_gate"}) {
+		t.Fatalf("unexpected ConfiguredQuorumTargets: %v", cfg.ConfiguredQuorumTargets())
+	}
+
+	def := cfg.Quorums["default_gate"]
+	if def.MinAgreement != "unanimous" || def.EffectiveMaxJSD() != DefaultQuorumMaxJSD || !def.EffectiveRequireCalibrated() {
+		t.Fatalf("unexpected quorum defaults: %+v", def)
+	}
+
+	name, qc, ok, err := cfg.ParseQuorumTarget("quorum:deploy_gate")
+	if err != nil || !ok || name != "deploy_gate" || len(qc.Members) != 3 {
+		t.Fatalf("ParseQuorumTarget failed: name=%q ok=%t err=%v qc=%+v", name, ok, err, qc)
+	}
+	if _, _, _, err := cfg.ParseQuorumTarget("quorum:missing"); err == nil {
+		t.Fatal("expected error for unknown quorum target")
+	}
+	if _, err := cfg.ResolveTarget("quorum:deploy_gate", false); err == nil {
+		t.Fatal("expected ResolveTarget to reject quorum targets directly")
+	}
+
+	mAcc, err := cfg.ResolveQuorumMember("accurate")
+	if err != nil || mAcc.Model != "clef-27b" || mAcc.Tier != "accurate" || mAcc.BaseURL != "https://acc.example.com" {
+		t.Fatalf("unexpected ResolveQuorumMember accurate: %+v err=%v", mAcc, err)
+	}
+	mRaw, err := cfg.ResolveQuorumMember("judge-special")
+	if err != nil || mRaw.Model != "judge-special" || mRaw.Tier != "" || mRaw.BaseURL != "https://primary.example.com" {
+		t.Fatalf("unexpected ResolveQuorumMember allowlisted raw model: %+v err=%v", mRaw, err)
+	}
+
+	rawRed, _ := json.Marshal(cfg.Redacted())
+	if strings.Contains(string(rawRed), "primary-secret") || strings.Contains(string(rawRed), "acc-secret") {
+		t.Fatalf("Redacted() leaked secrets: %s", rawRed)
+	}
+	if !strings.Contains(string(rawRed), `"deploy_gate"`) || !strings.Contains(string(rawRed), `"require_calibrated":true`) {
+		t.Fatalf("expected quorums in Redacted(), got %s", rawRed)
+	}
+
+	makeBase := func() Config {
+		c := Default()
+		c.Tiers["fast"] = TierConfig{Model: "m1"}
+		c.Tiers["accurate"] = TierConfig{Model: "m2"}
+		return c
+	}
+
+	invalidCases := map[string]func(*Config){
+		"bad_name": func(c *Config) {
+			c.Quorums["Bad Name"] = QuorumConfig{Members: []string{"fast", "accurate"}}
+		},
+		"too_few_members": func(c *Config) {
+			c.Quorums["q"] = QuorumConfig{Members: []string{"fast"}}
+		},
+		"too_many_members": func(c *Config) {
+			c.Quorums["q"] = QuorumConfig{Members: []string{"m1", "m2", "m3", "m4", "m5", "m6"}}
+		},
+		"duplicate_member": func(c *Config) {
+			c.Quorums["q"] = QuorumConfig{Members: []string{"fast", "fast"}}
+		},
+		"nested_quorum": func(c *Config) {
+			c.Quorums["a"] = QuorumConfig{Members: []string{"fast", "accurate"}}
+			c.Quorums["b"] = QuorumConfig{Members: []string{"fast", "quorum:a"}}
+		},
+		"unconfigured_tier": func(c *Config) {
+			c.Quorums["q"] = QuorumConfig{Members: []string{"fast", "omni"}}
+		},
+		"locked_raw_member": func(c *Config) {
+			c.LockTiers = true
+			c.Quorums["q"] = QuorumConfig{Members: []string{"fast", "raw-id"}}
+		},
+		"allowlist_mismatch": func(c *Config) {
+			c.AllowModels = []string{"other-id"}
+			c.Quorums["q"] = QuorumConfig{Members: []string{"fast", "raw-id"}}
+		},
+		"bad_agreement": func(c *Config) {
+			c.Quorums["q"] = QuorumConfig{Members: []string{"fast", "accurate"}, MinAgreement: "plurality"}
+		},
+		"jsd_out_of_range": func(c *Config) {
+			v := 1.2
+			c.Quorums["q"] = QuorumConfig{Members: []string{"fast", "accurate"}, MaxJSD: &v}
+		},
+	}
+	for tcName, mutate := range invalidCases {
+		t.Run(tcName, func(t *testing.T) {
+			c := makeBase()
+			mutate(&c)
+			if err := c.Validate(); err == nil {
+				t.Fatalf("expected validation error for %s", tcName)
+			}
+		})
+	}
+}

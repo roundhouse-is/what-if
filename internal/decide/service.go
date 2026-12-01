@@ -368,6 +368,29 @@ func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideRe
 	}
 
 	hasAV := hasAudioOrVideo(parts)
+	qName, qc, isQuorum, qErr := s.Cfg.ParseQuorumTarget(req.Model)
+	if qErr != nil {
+		return DecideResult{}, qErr
+	}
+	if isQuorum {
+		ask := wire.Ask{
+			Model:     config.QuorumPrefix + qName,
+			State:     req.State,
+			HasState:  req.HasState,
+			Media:     parts,
+			Questions: req.Questions,
+			CacheKey:  req.CacheKey,
+		}
+		res, err := s.decideQuorumSingle(ctx, qName, qc, ask, req.MinConfidence, req.Escalate)
+		if err != nil {
+			return DecideResult{}, err
+		}
+		if req.PackSpec != nil {
+			applyPackMaskAndVerdict(req.PackSpec, &res)
+		}
+		return res, nil
+	}
+
 	target, err := s.resolveTarget(ctx, req.Model, hasAV)
 	if err != nil {
 		return DecideResult{}, err
@@ -443,14 +466,35 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	}
 
 	hasAV := hasAudioOrVideo(parts)
-	target, err := s.resolveTarget(ctx, req.Model, hasAV)
-	if err != nil {
-		return BatchDecideResult{}, err
+	qName, qc, isQuorum, qErr := s.Cfg.ParseQuorumTarget(req.Model)
+	if qErr != nil {
+		return BatchDecideResult{}, qErr
 	}
-	applyPackTargetOverrides(&target, req.PackSpec, req.Escalate)
-	plan, err := s.resolveEscalationPlan(ctx, target, req.Escalate, hasAV)
-	if err != nil {
-		return BatchDecideResult{}, err
+	if isQuorum && req.Escalate != nil && *req.Escalate {
+		return BatchDecideResult{}, fmt.Errorf("escalate=true is not supported with quorum target %q", config.QuorumPrefix+qName)
+	}
+
+	var (
+		target config.ResolvedTarget
+		plan   escalationPlan
+	)
+	if isQuorum {
+		target = config.ResolvedTarget{
+			Model: config.QuorumPrefix + qName,
+			Tier:  "quorum",
+			Wire:  "quorum",
+		}
+	} else {
+		var err error
+		target, err = s.resolveTarget(ctx, req.Model, hasAV)
+		if err != nil {
+			return BatchDecideResult{}, err
+		}
+		applyPackTargetOverrides(&target, req.PackSpec, req.Escalate)
+		plan, err = s.resolveEscalationPlan(ctx, target, req.Escalate, hasAV)
+		if err != nil {
+			return BatchDecideResult{}, err
+		}
 	}
 	minConf := effectiveTargetMinConfidence(target.MinConfidence, req.MinConfidence)
 
@@ -464,7 +508,11 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 	itemStarts := make([]time.Time, n)
 	itemErrs := make([]error, n)
 
-	maxPar := min(s.Cfg.MaxParallel, n)
+	outerLimit := s.Cfg.MaxParallel
+	if isQuorum {
+		outerLimit = max(1, s.Cfg.MaxParallel/len(qc.Members))
+	}
+	maxPar := min(outerLimit, n)
 	if maxPar < 1 {
 		maxPar = 1
 	}
@@ -497,6 +545,15 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 				CacheKey:  req.CacheKey,
 			}
 			itemAsks[idx] = ask
+			if isQuorum {
+				qRes, qErr := s.decideQuorumSingle(ctx, qName, qc, ask, req.MinConfidence, req.Escalate)
+				if qErr != nil {
+					itemErrs[idx] = qErr
+					return
+				}
+				itemRes[idx] = &qRes
+				return
+			}
 			reply, rerr := s.Wire.Decide(ctx, target, ask)
 			if rerr != nil {
 				itemErrs[idx] = rerr
@@ -905,9 +962,10 @@ type MediaCapabilities struct {
 	FFmpegAvailable bool     `json:"ffmpeg_available"`
 }
 
-// ListDecidersResult lists configured tiers, decision packs, media capabilities, and optional upstream decision models.
+// ListDecidersResult lists configured tiers, quorums, decision packs, media capabilities, and optional upstream decision models.
 type ListDecidersResult struct {
 	Tiers      []TierView        `json:"tiers"`
+	Quorums    []QuorumView      `json:"quorums,omitempty"`
 	LockTiers  bool              `json:"lock_tiers"`
 	LockPacks  bool              `json:"lock_packs,omitempty"`
 	Packs      []pack.Summary    `json:"packs,omitempty"`
@@ -917,7 +975,7 @@ type ListDecidersResult struct {
 	Note       string            `json:"note,omitempty"`
 }
 
-// ListDeciders returns configured tiers, loaded packs, server media capabilities, and upstream models when permitted.
+// ListDeciders returns configured tiers, quorums, loaded packs, server media capabilities, and upstream models when permitted.
 func (s *Service) ListDeciders(ctx context.Context, includeUpstream bool) (ListDecidersResult, error) {
 	out := ListDecidersResult{
 		LockTiers: s.Cfg.LockTiers,
@@ -931,6 +989,21 @@ func (s *Service) ListDeciders(ctx context.Context, includeUpstream bool) (ListD
 	}
 	if s.Packs != nil {
 		out.Packs = s.Packs.Summaries()
+	}
+	for _, qName := range s.Cfg.ConfiguredQuorumNames() {
+		qc := s.Cfg.Quorums[qName]
+		minAgree := qc.MinAgreement
+		if minAgree == "" {
+			minAgree = config.DefaultQuorumMinAgreement
+		}
+		out.Quorums = append(out.Quorums, QuorumView{
+			Name:              qName,
+			Target:            config.QuorumPrefix + qName,
+			Members:           slices.Clone(qc.Members),
+			MinAgreement:      minAgree,
+			MaxJSD:            qc.EffectiveMaxJSD(),
+			RequireCalibrated: qc.EffectiveRequireCalibrated(),
+		})
 	}
 	for _, name := range config.TierOrder {
 		tc, ok := s.Cfg.Tiers[name]

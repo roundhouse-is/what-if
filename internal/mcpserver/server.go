@@ -499,7 +499,7 @@ func buildDecideSchema(cfg config.Config, ffmpegAvailable bool, packs *pack.Regi
 			"enum":        []string{"all", "any"},
 			"description": "Optional batch filter over noul questions when items is supplied: 'all' keeps items where every noul is confidently true, 'any' keeps items where at least one noul is confidently true; returns compact matched items, uncertain_ids, and dropped_count.",
 		},
-		"model": modelPropertySchema(cfg),
+		"model": modelPropertySchema(cfg, true),
 		"min_confidence": map[string]any{
 			"type":        "number",
 			"minimum":     0,
@@ -534,7 +534,7 @@ func buildWhatIfSchema(cfg config.Config, ffmpegAvailable bool, packs *pack.Regi
 	scenarioProps := map[string]any{
 		"state": map[string]any{"description": "Explicit scenario state replacing base_state."},
 		"patch": map[string]any{"description": "RFC 7396 JSON merge patch applied over base_state."},
-		"model": modelPropertySchema(cfg),
+		"model": modelPropertySchema(cfg, true),
 	}
 	scenariosDesc := "2 to 16 named scenarios as a native JSON object; each provides either state or RFC 7396 merge patch over base_state, plus optional model."
 	if cfg.MediaEnabled() {
@@ -561,7 +561,7 @@ func buildWhatIfSchema(cfg config.Config, ffmpegAvailable bool, packs *pack.Regi
 			},
 		},
 		"questions": questionsSchema(cfg),
-		"model":     modelPropertySchema(cfg),
+		"model":     modelPropertySchema(cfg, true),
 		"min_confidence": map[string]any{
 			"type":        "number",
 			"minimum":     0,
@@ -615,7 +615,7 @@ func buildRerankSchema(cfg config.Config) map[string]any {
 				"default":     false,
 				"description": "Echo matched document text alongside index and score.",
 			},
-			"model": modelPropertySchema(cfg),
+			"model": modelPropertySchema(cfg, false),
 		},
 	}
 }
@@ -638,22 +638,33 @@ func buildListDecidersSchema(cfg config.Config) map[string]any {
 	}
 }
 
-func modelPropertySchema(cfg config.Config) map[string]any {
+func modelPropertySchema(cfg config.Config, includeQuorums bool) map[string]any {
 	tiers := cfg.ConfiguredTierNames()
+	var quorums []string
+	if includeQuorums {
+		quorums = cfg.ConfiguredQuorumTargets()
+	}
 	if cfg.LockTiers {
-		if tiers == nil {
-			tiers = []string{}
+		allowed := make([]string, 0, len(tiers)+len(quorums))
+		allowed = append(allowed, tiers...)
+		allowed = append(allowed, quorums...)
+		desc := "Optional tier name. Tier locking is active; raw model IDs are disabled."
+		if len(quorums) > 0 {
+			desc = "Optional tier or quorum target name. Tier locking is active; raw model IDs are disabled."
 		}
 		return map[string]any{
 			"type":        "string",
-			"enum":        tiers,
-			"description": "Optional tier name. Tier locking is active; raw model IDs are disabled.",
+			"enum":        allowed,
+			"description": desc,
 		}
 	}
 	routing := autoRoutingDescription(cfg)
+	targets := make([]string, 0, len(tiers)+len(quorums))
+	targets = append(targets, tiers...)
+	targets = append(targets, quorums...)
 	desc := fmt.Sprintf("Optional tier name or explicit upstream model ID. Omit for %s.", routing)
-	if len(tiers) > 0 {
-		desc = fmt.Sprintf("Optional tier name (%s) or upstream model ID. Omit for %s.", strings.Join(tiers, ", "), routing)
+	if len(targets) > 0 {
+		desc = fmt.Sprintf("Optional tier/quorum name (%s) or upstream model ID. Omit for %s.", strings.Join(targets, ", "), routing)
 	}
 	return map[string]any{
 		"type":        "string",

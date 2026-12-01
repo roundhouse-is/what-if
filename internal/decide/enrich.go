@@ -9,21 +9,23 @@ import (
 
 // EnrichedAnswer augments a wire Answer with margin, derived confidence, and abstention flags.
 type EnrichedAnswer struct {
-	Type          string                    `json:"type"`
-	Noul          *float64                  `json:"noul,omitempty"`
-	Choice        string                    `json:"choice,omitempty"`
-	Score         *float64                  `json:"score,omitempty"`
-	Confidence    *float64                  `json:"confidence,omitempty"`
-	Top2Margin    *float64                  `json:"top2_margin,omitempty"`
-	Uncertain     bool                      `json:"uncertain"`
-	Skipped       bool                      `json:"skipped,omitempty"`
-	SkippedReason string                    `json:"skipped_reason,omitempty"`
-	EscalatedFrom string                    `json:"escalated_from,omitempty"`
-	Legend        *wire.OrderedMap[string]  `json:"legend,omitempty"`
-	Probabilities *wire.OrderedMap[float64] `json:"probabilities,omitempty"`
-	Spans         []wire.Span               `json:"spans,omitempty"`
-	Refused       bool                      `json:"refused,omitempty"`
-	RefusalReason string                    `json:"refusal_reason,omitempty"`
+	Type           string                    `json:"type"`
+	Noul           *float64                  `json:"noul,omitempty"`
+	Choice         string                    `json:"choice,omitempty"`
+	Score          *float64                  `json:"score,omitempty"`
+	Confidence     *float64                  `json:"confidence,omitempty"`
+	Top2Margin     *float64                  `json:"top2_margin,omitempty"`
+	Disagreement   *float64                  `json:"disagreement,omitempty"`
+	AgreementRatio *float64                  `json:"agreement_ratio,omitempty"`
+	Uncertain      bool                      `json:"uncertain"`
+	Skipped        bool                      `json:"skipped,omitempty"`
+	SkippedReason  string                    `json:"skipped_reason,omitempty"`
+	EscalatedFrom  string                    `json:"escalated_from,omitempty"`
+	Legend         *wire.OrderedMap[string]  `json:"legend,omitempty"`
+	Probabilities  *wire.OrderedMap[float64] `json:"probabilities,omitempty"`
+	Spans          []wire.Span               `json:"spans,omitempty"`
+	Refused        bool                      `json:"refused,omitempty"`
+	RefusalReason  string                    `json:"refusal_reason,omitempty"`
 }
 
 // EnrichReply converts raw upstream answers into sensor-enriched answers using configured thresholds.

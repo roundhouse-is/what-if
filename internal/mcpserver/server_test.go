@@ -1346,3 +1346,105 @@ when = "needs_review == true"
 		t.Fatalf("expected lock_packs rejection calling decide with ad-hoc questions, got err=%v text=%s", err, toolText(rejectedRes))
 	}
 }
+
+func TestQuorumMCPToolsListDecidersAndLockTiers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model     string                          `json:"model"`
+			Questions *wire.OrderedMap[wire.Question] `json:"questions"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		ans := make(map[string]any)
+		for _, k := range req.Questions.Keys() {
+			ans[k] = map[string]any{"type": "noul", "noul": 0.91}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   req.Model,
+			"answers": ans,
+			"usage":   map[string]int64{"input_tokens": 5, "output_tokens": 2},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := config.Default()
+	cfg.BaseURL = srv.URL
+	cfg.Wire = "systemone"
+	cfg.LockTiers = true
+	cfg.Tiers["fast"] = config.TierConfig{Model: "m1"}
+	cfg.Tiers["accurate"] = config.TierConfig{Model: "m2"}
+	cfg.Quorums["deploy"] = config.QuorumConfig{
+		Members:      []string{"fast", "accurate"},
+		MinAgreement: "unanimous",
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ct, st := mcp.NewInMemoryTransports()
+	mcpSrv := New(decide.NewService(cfg))
+	go func() { _ = mcpSrv.Run(ctx, st) }()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "quorum-mcp-test", Version: "1.0.0"}, nil)
+	sess, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	tools, err := sess.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range tools.Tools {
+		raw, _ := json.Marshal(tl.InputSchema)
+		s := string(raw)
+		switch tl.Name {
+		case "decide", "what_if":
+			if !strings.Contains(s, `"quorum:deploy"`) {
+				t.Fatalf("%s schema with lock_tiers should include quorum:deploy in model enum: %s", tl.Name, s)
+			}
+		case "rerank":
+			if strings.Contains(s, `"quorum:deploy"`) {
+				t.Fatalf("rerank schema must NOT include quorum:deploy: %s", s)
+			}
+		}
+	}
+
+	ldRes, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "list_deciders"})
+	if err != nil || ldRes.IsError {
+		t.Fatalf("list_deciders failed: err=%v text=%s", err, toolText(ldRes))
+	}
+	if !strings.Contains(toolText(ldRes), `"quorum:deploy"`) {
+		t.Fatalf("list_deciders missing quorum:deploy: %s", toolText(ldRes))
+	}
+
+	dRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"state":     "deploy patch",
+			"model":     "quorum:deploy",
+			"questions": map[string]any{"safe": map[string]any{"type": "noul", "instructions": "Safe?"}},
+		},
+	})
+	if err != nil || dRes.IsError {
+		t.Fatalf("decide with quorum:deploy failed: err=%v text=%s", err, toolText(dRes))
+	}
+	txt := toolText(dRes)
+	if !strings.Contains(txt, `"quorum":"deploy"`) || !strings.Contains(txt, `"disagreement":0`) || !strings.Contains(txt, `"agreement_ratio":1`) {
+		t.Fatalf("unexpected decide quorum JSON: %s", txt)
+	}
+
+	rrRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "rerank",
+		Arguments: map[string]any{
+			"query":     "q",
+			"documents": []string{"a", "b"},
+			"model":     "quorum:deploy",
+		},
+	})
+	if err != nil || !rrRes.IsError {
+		t.Fatalf("expected rerank with quorum model to return tool error, got err=%v res=%s", err, toolText(rrRes))
+	}
+}

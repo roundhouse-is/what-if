@@ -212,7 +212,14 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfR
 	if evalBaseline {
 		totalJobs++
 	}
-	maxPar := min(s.Cfg.MaxParallel, totalJobs)
+	maxWidth := s.quorumWidth(packRun.model)
+	for _, entry := range req.Scenarios.Entries {
+		if w := s.quorumWidth(entry.Value.Model); w > maxWidth {
+			maxWidth = w
+		}
+	}
+	outerLimit := max(1, s.Cfg.MaxParallel/maxWidth)
+	maxPar := min(outerLimit, totalJobs)
 	if maxPar < 1 {
 		maxPar = 1
 	}

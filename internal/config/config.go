@@ -3,11 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +21,9 @@ import (
 const (
 	DefaultBaseURL                  = "http://127.0.0.1:7700"
 	DefaultWire                     = "auto"
+	QuorumPrefix                    = "quorum:"
+	DefaultQuorumMinAgreement       = "unanimous"
+	DefaultQuorumMaxJSD             = 0.15
 	DefaultMaxMediaBytes            = int64(25 << 20) // 25 MiB
 	DefaultMaxMediaCount            = 8
 	DefaultRemoteMediaTimeout       = 15 * time.Second
@@ -74,6 +80,30 @@ type TierConfig struct {
 	MinConfidence     *float64 `toml:"min_confidence"`
 	EscalateTo        string   `toml:"escalate_to"`
 	EscalateMinMargin *float64 `toml:"escalate_min_margin"`
+}
+
+// QuorumConfig configures an opt-in multi-model consensus target referenced as "quorum:<name>".
+type QuorumConfig struct {
+	Members           []string `toml:"members"`
+	MinAgreement      string   `toml:"min_agreement"`
+	MaxJSD            *float64 `toml:"max_jsd"`
+	RequireCalibrated *bool    `toml:"require_calibrated"`
+}
+
+// EffectiveMaxJSD returns the normalized JSD ceiling for the quorum (defaulting to 0.15).
+func (q QuorumConfig) EffectiveMaxJSD() float64 {
+	if q.MaxJSD == nil {
+		return DefaultQuorumMaxJSD
+	}
+	return *q.MaxJSD
+}
+
+// EffectiveRequireCalibrated reports whether uncalibrated member responses force abstention.
+func (q QuorumConfig) EffectiveRequireCalibrated() bool {
+	if q.RequireCalibrated == nil {
+		return true
+	}
+	return *q.RequireCalibrated
 }
 
 // CacheConfig configures opt-in local content-addressed caching for wire responses.
@@ -146,47 +176,48 @@ func (a AuthConfig) EffectivePassthroughHeader(hasInboundAuth bool) string {
 
 // Config holds runtime configuration after precedence resolution.
 type Config struct {
-	ConfigPath               string                `toml:"-"`
-	BaseURL                  string                `toml:"base_url"`
-	APIKey                   string                `toml:"api_key"`
-	APIKeyEnv                string                `toml:"api_key_env"`
-	APIKeyFile               string                `toml:"api_key_file"`
-	Wire                     string                `toml:"wire"`
-	MinConfidence            float64               `toml:"min_confidence"`
-	AllowModels              []string              `toml:"allow_models"`
-	LockTiers                bool                  `toml:"lock_tiers"`
-	EnableSpans              bool                  `toml:"enable_spans"`
-	MediaRoots               []string              `toml:"media_roots"`
-	MediaModalities          []string              `toml:"media_modalities"`
-	MaxMediaBytes            int64                 `toml:"max_media_bytes"`
-	MaxMediaCount            int                   `toml:"max_media_count"`
-	AllowRemoteMedia         bool                  `toml:"allow_remote_media"`
-	RemoteMediaAllowHosts    []string              `toml:"remote_media_allow_hosts"`
-	RemoteMediaTimeout       Duration              `toml:"remote_media_timeout"`
-	EnableMediaUpload        bool                  `toml:"enable_media_upload"`
-	MediaUploadDir           string                `toml:"media_upload_dir"`
-	MediaUploadTTL           Duration              `toml:"media_upload_ttl"`
-	MediaUploadMaxTotalBytes int64                 `toml:"media_upload_max_total_bytes"`
-	MediaUploadMaxCount      int                   `toml:"media_upload_max_count"`
-	MaxItems                 int                   `toml:"max_items"`
-	MaxParallel              int                   `toml:"max_parallel"`
-	Timeout                  Duration              `toml:"timeout"`
-	FFmpegPath               string                `toml:"ffmpeg_path"`
-	FFmpegTimeout            Duration              `toml:"ffmpeg_timeout"`
-	ServerToken              string                `toml:"server_token"`
-	ServerTokenEnv           string                `toml:"server_token_env"`
-	ServerTokenFile          string                `toml:"server_token_file"`
-	Auth                     AuthConfig            `toml:"auth"`
-	Cache                    CacheConfig           `toml:"cache"`
-	Telemetry                TelemetryConfig       `toml:"telemetry"`
-	Audit                    AuditConfig           `toml:"audit"`
-	ModelOverride            string                `toml:"-"`
-	PackDirs                 []string              `toml:"pack_dirs"`
-	LockPacks                bool                  `toml:"lock_packs"`
-	RecordPath               string                `toml:"-"`
-	ReplayPath               string                `toml:"-"`
-	NoCache                  bool                  `toml:"-"`
-	Tiers                    map[string]TierConfig `toml:"tiers"`
+	ConfigPath               string                  `toml:"-"`
+	BaseURL                  string                  `toml:"base_url"`
+	APIKey                   string                  `toml:"api_key"`
+	APIKeyEnv                string                  `toml:"api_key_env"`
+	APIKeyFile               string                  `toml:"api_key_file"`
+	Wire                     string                  `toml:"wire"`
+	MinConfidence            float64                 `toml:"min_confidence"`
+	AllowModels              []string                `toml:"allow_models"`
+	LockTiers                bool                    `toml:"lock_tiers"`
+	EnableSpans              bool                    `toml:"enable_spans"`
+	MediaRoots               []string                `toml:"media_roots"`
+	MediaModalities          []string                `toml:"media_modalities"`
+	MaxMediaBytes            int64                   `toml:"max_media_bytes"`
+	MaxMediaCount            int                     `toml:"max_media_count"`
+	AllowRemoteMedia         bool                    `toml:"allow_remote_media"`
+	RemoteMediaAllowHosts    []string                `toml:"remote_media_allow_hosts"`
+	RemoteMediaTimeout       Duration                `toml:"remote_media_timeout"`
+	EnableMediaUpload        bool                    `toml:"enable_media_upload"`
+	MediaUploadDir           string                  `toml:"media_upload_dir"`
+	MediaUploadTTL           Duration                `toml:"media_upload_ttl"`
+	MediaUploadMaxTotalBytes int64                   `toml:"media_upload_max_total_bytes"`
+	MediaUploadMaxCount      int                     `toml:"media_upload_max_count"`
+	MaxItems                 int                     `toml:"max_items"`
+	MaxParallel              int                     `toml:"max_parallel"`
+	Timeout                  Duration                `toml:"timeout"`
+	FFmpegPath               string                  `toml:"ffmpeg_path"`
+	FFmpegTimeout            Duration                `toml:"ffmpeg_timeout"`
+	ServerToken              string                  `toml:"server_token"`
+	ServerTokenEnv           string                  `toml:"server_token_env"`
+	ServerTokenFile          string                  `toml:"server_token_file"`
+	Auth                     AuthConfig              `toml:"auth"`
+	Cache                    CacheConfig             `toml:"cache"`
+	Telemetry                TelemetryConfig         `toml:"telemetry"`
+	Audit                    AuditConfig             `toml:"audit"`
+	ModelOverride            string                  `toml:"-"`
+	PackDirs                 []string                `toml:"pack_dirs"`
+	LockPacks                bool                    `toml:"lock_packs"`
+	RecordPath               string                  `toml:"-"`
+	ReplayPath               string                  `toml:"-"`
+	NoCache                  bool                    `toml:"-"`
+	Tiers                    map[string]TierConfig   `toml:"tiers"`
+	Quorums                  map[string]QuorumConfig `toml:"quorums"`
 }
 
 // HTTPAuthEnabled reports whether inbound HTTP requests require static, OAuth, or pass-through auth.
@@ -234,7 +265,8 @@ func Default() Config {
 			TTL:      Duration{Duration: DefaultCacheTTL},
 			MaxBytes: DefaultCacheMaxBytes,
 		},
-		Tiers: make(map[string]TierConfig),
+		Tiers:   make(map[string]TierConfig),
+		Quorums: make(map[string]QuorumConfig),
 	}
 }
 
@@ -268,6 +300,9 @@ func Load(explicitPath string) (Config, error) {
 	cfg := Default()
 	if cfg.Tiers == nil {
 		cfg.Tiers = make(map[string]TierConfig)
+	}
+	if cfg.Quorums == nil {
+		cfg.Quorums = make(map[string]QuorumConfig)
 	}
 
 	path := strings.TrimSpace(explicitPath)
@@ -306,6 +341,9 @@ func Load(explicitPath string) (Config, error) {
 
 	if cfg.Tiers == nil {
 		cfg.Tiers = make(map[string]TierConfig)
+	}
+	if cfg.Quorums == nil {
+		cfg.Quorums = make(map[string]QuorumConfig)
 	}
 
 	if err := applyEnv(&cfg); err != nil {
@@ -873,6 +911,9 @@ func (c *Config) Validate() error {
 	if err := c.validateEscalationGraph(); err != nil {
 		return err
 	}
+	if err := c.validateQuorums(); err != nil {
+		return err
+	}
 
 	if err := c.Auth.validate(); err != nil {
 		return err
@@ -926,6 +967,80 @@ func (t *TelemetryConfig) validate() error {
 	}
 	t.OTLPEndpoint = strings.TrimRight(t.OTLPEndpoint, "/")
 	return nil
+}
+
+var reQuorumName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+func (c *Config) validateQuorums() error {
+	if len(c.Quorums) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(c.Quorums))
+	for name := range c.Quorums {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		qc := c.Quorums[name]
+		if !reQuorumName.MatchString(name) {
+			return fmt.Errorf("invalid quorum name %q: must match %s", name, reQuorumName.String())
+		}
+		if len(qc.Members) < 2 || len(qc.Members) > 5 {
+			return fmt.Errorf("quorums.%s.members must contain 2 to 5 entries, got %d", name, len(qc.Members))
+		}
+		cleaned := make([]string, 0, len(qc.Members))
+		seen := make(map[string]bool, len(qc.Members))
+		for _, rawMember := range qc.Members {
+			m := strings.TrimSpace(rawMember)
+			if m == "" {
+				return fmt.Errorf("quorums.%s.members entries must not be empty", name)
+			}
+			if hasQuorumPrefix(m) {
+				return fmt.Errorf("quorums.%s.members cannot reference another quorum %q", name, m)
+			}
+			if seen[m] {
+				return fmt.Errorf("quorums.%s.members contains duplicate entry %q", name, m)
+			}
+			seen[m] = true
+			if slices.Contains(TierOrder, m) {
+				if !c.HasTier(m) {
+					return fmt.Errorf("quorums.%s member tier %q has no model configured", name, m)
+				}
+			} else {
+				if len(c.AllowModels) > 0 && !slices.Contains(c.AllowModels, m) {
+					return fmt.Errorf("quorums.%s member %q is not in allow_models (%s)", name, m, strings.Join(c.AllowModels, ", "))
+				}
+				if len(c.AllowModels) == 0 && c.LockTiers {
+					return fmt.Errorf("quorums.%s member %q must be a configured tier or listed in allow_models when lock_tiers is enabled", name, m)
+				}
+			}
+			cleaned = append(cleaned, m)
+		}
+		qc.Members = cleaned
+
+		qc.MinAgreement = strings.ToLower(strings.TrimSpace(qc.MinAgreement))
+		if qc.MinAgreement == "" {
+			qc.MinAgreement = DefaultQuorumMinAgreement
+		}
+		switch qc.MinAgreement {
+		case "unanimous", "majority":
+		default:
+			return fmt.Errorf("quorums.%s.min_agreement must be unanimous or majority, got %q", name, qc.MinAgreement)
+		}
+		if qc.MaxJSD != nil {
+			v := *qc.MaxJSD
+			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 1 {
+				return fmt.Errorf("quorums.%s.max_jsd must be in [0, 1], got %g", name, v)
+			}
+		}
+		c.Quorums[name] = qc
+	}
+	return nil
+}
+
+func hasQuorumPrefix(s string) bool {
+	return len(s) >= len(QuorumPrefix) && strings.EqualFold(s[:len(QuorumPrefix)], QuorumPrefix)
 }
 
 func (c Config) validateEscalationGraph() error {
@@ -1244,64 +1359,145 @@ func (c Config) HasTier(name string) bool {
 	return ok && strings.TrimSpace(tc.Model) != ""
 }
 
+// ConfiguredQuorumNames returns sorted configured quorum names.
+func (c Config) ConfiguredQuorumNames() []string {
+	if len(c.Quorums) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(c.Quorums))
+	for name := range c.Quorums {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ConfiguredQuorumTargets returns sorted "quorum:<name>" target strings.
+func (c Config) ConfiguredQuorumTargets() []string {
+	names := c.ConfiguredQuorumNames()
+	if len(names) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		out = append(out, QuorumPrefix+name)
+	}
+	return out
+}
+
+// ParseQuorumTarget checks whether requestedModel (or ModelOverride) refers to a configured "quorum:<name>".
+func (c Config) ParseQuorumTarget(requestedModel string) (string, QuorumConfig, bool, error) {
+	req := strings.TrimSpace(requestedModel)
+	if req == "" && c.ModelOverride != "" {
+		req = strings.TrimSpace(c.ModelOverride)
+	}
+	if !hasQuorumPrefix(req) {
+		return "", QuorumConfig{}, false, nil
+	}
+	name := strings.TrimSpace(req[len(QuorumPrefix):])
+	if name == "" {
+		return "", QuorumConfig{}, true, errors.New("quorum target name must not be empty")
+	}
+	qc, ok := c.Quorums[name]
+	if !ok {
+		return "", QuorumConfig{}, true, fmt.Errorf("unknown quorum %q", name)
+	}
+	return name, qc, true, nil
+}
+
+// ResolveQuorumMember resolves one quorum member (tier name or allowlisted model ID).
+func (c Config) ResolveQuorumMember(member string) (ResolvedTarget, error) {
+	m := strings.TrimSpace(member)
+	if m == "" {
+		return ResolvedTarget{}, errors.New("quorum member must not be empty")
+	}
+	if hasQuorumPrefix(m) {
+		return ResolvedTarget{}, fmt.Errorf("quorum member %q cannot reference another quorum", m)
+	}
+	if slices.Contains(TierOrder, m) {
+		target, ok := c.resolveTierTarget(m)
+		if !ok {
+			return ResolvedTarget{}, fmt.Errorf("quorum member tier %q has no model configured", m)
+		}
+		return target, nil
+	}
+	if len(c.AllowModels) > 0 && !slices.Contains(c.AllowModels, m) {
+		return ResolvedTarget{}, fmt.Errorf("quorum member %q is not in allow_models (%s)", m, strings.Join(c.AllowModels, ", "))
+	}
+	if len(c.AllowModels) == 0 && c.LockTiers {
+		return ResolvedTarget{}, fmt.Errorf("quorum member %q is disallowed while lock_tiers is enabled", m)
+	}
+	return ResolvedTarget{
+		Model:         m,
+		Tier:          "",
+		BaseURL:       c.BaseURL,
+		APIKey:        c.APIKey,
+		Wire:          c.Wire,
+		MinConfidence: c.MinConfidence,
+	}, nil
+}
+
+func (c Config) resolveTierTarget(name string) (ResolvedTarget, bool) {
+	tc, ok := c.Tiers[name]
+	if !ok || strings.TrimSpace(tc.Model) == "" {
+		return ResolvedTarget{}, false
+	}
+	baseURL := c.BaseURL
+	if tc.BaseURL != "" {
+		baseURL = tc.BaseURL
+	}
+	apiKey := c.APIKey
+	if tc.APIKey != "" {
+		apiKey = tc.APIKey
+	}
+	wire := c.Wire
+	if tc.Wire != "" {
+		wire = tc.Wire
+	}
+	minConf := c.MinConfidence
+	if tc.MinConfidence != nil {
+		minConf = *tc.MinConfidence
+	}
+	return ResolvedTarget{
+		Model:             tc.Model,
+		Tier:              name,
+		BaseURL:           baseURL,
+		APIKey:            apiKey,
+		Wire:              wire,
+		MinConfidence:     minConf,
+		EscalateTo:        tc.EscalateTo,
+		EscalateMinMargin: tc.EscalateMinMargin,
+	}, true
+}
+
 // ResolveTarget selects the upstream model, endpoint, wire, and threshold for a request.
 func (c Config) ResolveTarget(requestedModel string, hasAudioOrVideo bool) (ResolvedTarget, error) {
 	req := strings.TrimSpace(requestedModel)
 	if req == "" && c.ModelOverride != "" {
 		req = strings.TrimSpace(c.ModelOverride)
 	}
-
-	resolveTier := func(name string) (ResolvedTarget, bool) {
-		tc, ok := c.Tiers[name]
-		if !ok || strings.TrimSpace(tc.Model) == "" {
-			return ResolvedTarget{}, false
-		}
-		baseURL := c.BaseURL
-		if tc.BaseURL != "" {
-			baseURL = tc.BaseURL
-		}
-		apiKey := c.APIKey
-		if tc.APIKey != "" {
-			apiKey = tc.APIKey
-		}
-		wire := c.Wire
-		if tc.Wire != "" {
-			wire = tc.Wire
-		}
-		minConf := c.MinConfidence
-		if tc.MinConfidence != nil {
-			minConf = *tc.MinConfidence
-		}
-		return ResolvedTarget{
-			Model:             tc.Model,
-			Tier:              name,
-			BaseURL:           baseURL,
-			APIKey:            apiKey,
-			Wire:              wire,
-			MinConfidence:     minConf,
-			EscalateTo:        tc.EscalateTo,
-			EscalateMinMargin: tc.EscalateMinMargin,
-		}, true
+	if hasQuorumPrefix(req) {
+		return ResolvedTarget{}, fmt.Errorf("quorum target %q is only supported for decide and what_if operations", req)
 	}
 
 	if req == "" {
 		if hasAudioOrVideo {
-			if target, ok := resolveTier("omni"); ok {
+			if target, ok := c.resolveTierTarget("omni"); ok {
 				return target, nil
 			}
 		}
-		if target, ok := resolveTier("fast"); ok {
+		if target, ok := c.resolveTierTarget("fast"); ok {
 			return target, nil
 		}
 		return ResolvedTarget{}, errors.New("no default model configured: set WHAT_IF_MODEL (or tiers.fast.model) or specify a model")
 	}
 
 	if slices.Contains(TierOrder, req) {
-		if target, ok := resolveTier(req); ok {
+		if target, ok := c.resolveTierTarget(req); ok {
 			return target, nil
 		}
 		if req != "fast" {
-			if target, ok := resolveTier("fast"); ok {
+			if target, ok := c.resolveTierTarget("fast"); ok {
 				return target, nil
 			}
 		}
@@ -1356,6 +1552,17 @@ func (c Config) Redacted() map[string]any {
 			tierView["escalate_min_margin"] = *tc.EscalateMinMargin
 		}
 		tiers[name] = tierView
+	}
+
+	quorums := make(map[string]any, len(c.Quorums))
+	for _, name := range c.ConfiguredQuorumNames() {
+		qc := c.Quorums[name]
+		quorums[name] = map[string]any{
+			"members":            slices.Clone(qc.Members),
+			"min_agreement":      qc.MinAgreement,
+			"max_jsd":            qc.EffectiveMaxJSD(),
+			"require_calibrated": qc.EffectiveRequireCalibrated(),
+		}
 	}
 
 	vcrMode := "off"
@@ -1436,7 +1643,8 @@ func (c Config) Redacted() map[string]any {
 			"passthrough":               c.Auth.Passthrough,
 			"passthrough_header":        c.Auth.EffectivePassthroughHeader(strings.TrimSpace(c.ServerToken) != "" || c.Auth.OAuthEnabled()),
 		},
-		"tiers": tiers,
+		"tiers":   tiers,
+		"quorums": quorums,
 	}
 }
 

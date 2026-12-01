@@ -468,25 +468,27 @@ func formatAnswerSummary(a decide.EnrichedAnswer) string {
 		}
 		return "SKIPPED"
 	}
+	summary := "-"
 	switch a.Type {
 	case "noul":
-		if a.Noul == nil {
-			return "-"
+		if a.Noul != nil {
+			summary = fmt.Sprintf("%t (p=%.3f)", *a.Noul >= 0.5, *a.Noul)
 		}
-		return fmt.Sprintf("%t (p=%.3f)", *a.Noul >= 0.5, *a.Noul)
 	case "choice":
-		return a.Choice
+		summary = a.Choice
 	case "score":
-		if a.Score == nil {
-			return "-"
+		if a.Score != nil {
+			if a.Choice != "" {
+				summary = fmt.Sprintf("%s (%.3f)", a.Choice, *a.Score)
+			} else {
+				summary = fmt.Sprintf("%.3f", *a.Score)
+			}
 		}
-		if a.Choice != "" {
-			return fmt.Sprintf("%s (%.3f)", a.Choice, *a.Score)
-		}
-		return fmt.Sprintf("%.3f", *a.Score)
 	case "span":
-		return fmt.Sprintf("%d spans", len(a.Spans))
-	default:
-		return "-"
+		summary = fmt.Sprintf("%d spans", len(a.Spans))
 	}
+	if a.Disagreement != nil && a.AgreementRatio != nil {
+		summary += fmt.Sprintf(" [jsd=%.3f agree=%.0f%%]", *a.Disagreement, *a.AgreementRatio*100)
+	}
+	return summary
 }

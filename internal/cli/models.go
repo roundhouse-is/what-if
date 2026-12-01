@@ -37,6 +37,16 @@ func newModelsCmd(flags *PersistentFlags) *cobra.Command {
 			}
 			_ = tw.Flush()
 
+			if len(res.Quorums) > 0 {
+				_, _ = fmt.Fprintln(out, "\nQUORUMS:")
+				qtw := newTabWriter(out)
+				_, _ = fmt.Fprintln(qtw, "TARGET\tMEMBERS\tAGREEMENT\tMAX_JSD\tCALIBRATED")
+				for _, q := range res.Quorums {
+					_, _ = fmt.Fprintf(qtw, "%s\t%s\t%s\t%.2f\t%t\n", q.Target, strings.Join(q.Members, ","), q.MinAgreement, q.MaxJSD, q.RequireCalibrated)
+				}
+				_ = qtw.Flush()
+			}
+
 			if len(res.Packs) > 0 {
 				_, _ = fmt.Fprintln(out, "\nDECISION PACKS:")
 				ptw := newTabWriter(out)

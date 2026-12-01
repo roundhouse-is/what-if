@@ -88,6 +88,9 @@ func serverInstructionsWithPacks(cfg config.Config, ffmpegAvailable bool, packs 
 	if cfg.LockTiers {
 		b.WriteString(" Tier locking is active: raw model IDs are rejected.")
 	}
+	if quorums := cfg.ConfiguredQuorumTargets(); len(quorums) > 0 {
+		fmt.Fprintf(&b, "\n- Configured quorums: %s (parallel multi-model consensus for high-stakes decide/what_if checks).", strings.Join(quorums, ", "))
+	}
 	if packs != nil && packs.Len() > 0 {
 		fmt.Fprintf(&b, "\n- Loaded decision packs: %s (inspect schemas via pack://<name> resources; pass pack=\"<name>\" on decide/what_if).", strings.Join(packs.Names(), ", "))
 	}

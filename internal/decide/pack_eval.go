@@ -177,20 +177,68 @@ func (s *Service) decideBatchFunnel(
 	s1Qs := p.Stage1Questions()
 	s2Qs := p.Stage2Questions()
 
-	stage2Target := target
-	if strings.TrimSpace(p.Stage2Model) != "" {
-		t2, err := s.resolveTarget(ctx, p.Stage2Model, hasAV)
-		if err != nil {
-			return BatchDecideResult{}, fmt.Errorf("pack %q stage2_model %q: %w", p.Name, p.Stage2Model, err)
-		}
-		applyPackTargetOverrides(&t2, p, req.Escalate)
-		stage2Target = t2
+	s1QuorumName, s1QuorumCfg, s1IsQuorum, s1QErr := s.Cfg.ParseQuorumTarget(req.Model)
+	if s1QErr != nil {
+		return BatchDecideResult{}, s1QErr
 	}
-	stage2Plan, err := s.resolveEscalationPlan(ctx, stage2Target, req.Escalate, hasAV)
-	if err != nil {
-		return BatchDecideResult{}, err
+
+	var (
+		s2QuorumName string
+		s2QuorumCfg  config.QuorumConfig
+		s2IsQuorum   bool
+		stage2Target = target
+		stage2Plan   escalationPlan
+	)
+	if trimmedS2 := strings.TrimSpace(p.Stage2Model); trimmedS2 != "" {
+		qName2, qc2, isQ2, qErr2 := s.Cfg.ParseQuorumTarget(trimmedS2)
+		if qErr2 != nil {
+			return BatchDecideResult{}, fmt.Errorf("pack %q stage2_model %q: %w", p.Name, p.Stage2Model, qErr2)
+		}
+		if isQ2 {
+			if req.Escalate != nil && *req.Escalate {
+				return BatchDecideResult{}, fmt.Errorf("pack %q stage2_model %q: escalate=true is not supported with quorum targets", p.Name, p.Stage2Model)
+			}
+			s2QuorumName = qName2
+			s2QuorumCfg = qc2
+			s2IsQuorum = true
+			stage2Target = config.ResolvedTarget{
+				Model: config.QuorumPrefix + qName2,
+				Tier:  "quorum",
+				Wire:  "quorum",
+			}
+		} else {
+			t2, err := s.resolveTarget(ctx, trimmedS2, hasAV)
+			if err != nil {
+				return BatchDecideResult{}, fmt.Errorf("pack %q stage2_model %q: %w", p.Name, p.Stage2Model, err)
+			}
+			applyPackTargetOverrides(&t2, p, req.Escalate)
+			stage2Target = t2
+			stage2Plan, err = s.resolveEscalationPlan(ctx, stage2Target, req.Escalate, hasAV)
+			if err != nil {
+				return BatchDecideResult{}, err
+			}
+		}
+	} else {
+		s2QuorumName = s1QuorumName
+		s2QuorumCfg = s1QuorumCfg
+		s2IsQuorum = s1IsQuorum
+		if !s2IsQuorum {
+			var err error
+			stage2Plan, err = s.resolveEscalationPlan(ctx, stage2Target, req.Escalate, hasAV)
+			if err != nil {
+				return BatchDecideResult{}, err
+			}
+		}
 	}
 	stage2MinConf := effectiveTargetMinConfidence(stage2Target.MinConfidence, req.MinConfidence)
+
+	maxWidth := 1
+	if s1IsQuorum && len(s1QuorumCfg.Members) > maxWidth {
+		maxWidth = len(s1QuorumCfg.Members)
+	}
+	if s2IsQuorum && len(s2QuorumCfg.Members) > maxWidth {
+		maxWidth = len(s2QuorumCfg.Members)
+	}
 
 	started := time.Now()
 	n := req.Items.Len()
@@ -199,7 +247,8 @@ func (s *Service) decideBatchFunnel(
 	itemStarts := make([]time.Time, n)
 	itemErrs := make([]error, n)
 
-	maxPar := min(s.Cfg.MaxParallel, n)
+	outerLimit := max(1, s.Cfg.MaxParallel/maxWidth)
+	maxPar := min(outerLimit, n)
 	if maxPar < 1 {
 		maxPar = 1
 	}
@@ -229,6 +278,15 @@ func (s *Service) decideBatchFunnel(
 				CacheKey:  req.CacheKey,
 			}
 			itemAsks[idx] = ask
+			if s1IsQuorum {
+				qRes, qErr := s.decideQuorumSingle(ctx, s1QuorumName, s1QuorumCfg, ask, req.MinConfidence, req.Escalate)
+				if qErr != nil {
+					itemErrs[idx] = qErr
+					return
+				}
+				itemRes[idx] = &qRes
+				return
+			}
 			reply, rerr := s.Wire.Decide(ctx, target, ask)
 			if rerr != nil {
 				itemErrs[idx] = rerr
@@ -333,6 +391,15 @@ func (s *Service) decideBatchFunnel(
 					Media:     parts,
 					Questions: s2Qs,
 					CacheKey:  req.CacheKey,
+				}
+				if s2IsQuorum {
+					qRes2, qErr2 := s.decideQuorumSingle(ctx, s2QuorumName, s2QuorumCfg, ask2, req.MinConfidence, req.Escalate)
+					if qErr2 != nil {
+						s2Errs[slicePos] = qErr2
+						return
+					}
+					s2Res[slicePos] = &qRes2
+					return
 				}
 				reply2, rerr := s.Wire.Decide(ctx, stage2Target, ask2)
 				if rerr != nil {
@@ -447,6 +514,12 @@ func mergeStage2IntoItem(p *pack.Pack, dst, src *DecideResult) {
 		}
 		dst.Meta.Escalated = true
 		dst.Meta.EscalatedQuestions = append(dst.Meta.EscalatedQuestions, src.Meta.EscalatedQuestions...)
+	}
+	if src.Meta.Quorum != "" {
+		dst.Model = src.Model
+		dst.Tier = src.Tier
+		dst.Meta.Quorum = src.Meta.Quorum
+		dst.Meta.QuorumVotes = src.Meta.QuorumVotes
 	}
 	for _, w := range src.Meta.Warnings {
 		dst.Meta.Warnings = appendUniqueString(dst.Meta.Warnings, w)

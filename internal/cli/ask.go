@@ -130,6 +130,9 @@ func renderAskTable(cmd *cobra.Command, res *decide.DecideResult) {
 		}
 		_, _ = fmt.Fprintf(out, "pack=%s  version=%s  verdict=%s\n", res.Pack.Name, res.Pack.Version, verdict)
 	}
+	if res.Meta.Quorum != "" {
+		_, _ = fmt.Fprintf(out, "quorum=%s  members=%d\n", res.Meta.Quorum, len(res.Meta.QuorumVotes))
+	}
 	tw := newTabWriter(out)
 	_, _ = fmt.Fprintln(tw, "ID\tTYPE\tANSWER\tCONFIDENCE\tUNCERTAIN")
 	for _, e := range res.Answers.Entries {

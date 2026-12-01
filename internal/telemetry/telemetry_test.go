@@ -18,8 +18,10 @@ func TestRegistryBoundedLabelsAndPrometheusFormat(t *testing.T) {
 	margin := 0.22
 
 	reg.RecordRequest("decide", "custom-model-xyz", nil)
+	reg.RecordRequest("decide", "quorum", nil)
 	reg.RecordRequest("what_if", "fast", errors.New("boom"))
 	reg.RecordAnswer("custom-model-xyz", "confident", &conf, &margin)
+	reg.RecordAnswer("quorum", "confident", &conf, &margin)
 	reg.RecordAnswer("fast", "skipped", &conf, &margin)
 	reg.RecordUpstream("systemone", "fast", 150*time.Millisecond, 2)
 	reg.RecordCacheEvent("hit")
@@ -44,8 +46,10 @@ func TestRegistryBoundedLabelsAndPrometheusFormat(t *testing.T) {
 	}
 	for _, want := range []string{
 		`whatif_requests_total{op="decide",tier="raw",status="ok"} 1`,
+		`whatif_requests_total{op="decide",tier="quorum",status="ok"} 1`,
 		`whatif_requests_total{op="what_if",tier="fast",status="error"} 1`,
 		`whatif_answers_total{tier="raw",outcome="confident"} 1`,
+		`whatif_answers_total{tier="quorum",outcome="confident"} 1`,
 		`whatif_answers_total{tier="fast",outcome="skipped"} 1`,
 		`whatif_confidence_count{tier="raw"} 1`,
 		`whatif_confidence_bucket{tier="raw",le="0.9"} 1`,

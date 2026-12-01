@@ -193,20 +193,45 @@ func (u Usage) Normalized() Usage {
 	return u
 }
 
+// QuorumVoteAnswer captures one quorum member's raw answer before consensus pooling.
+type QuorumVoteAnswer struct {
+	Type          string               `json:"type"`
+	Noul          *float64             `json:"noul,omitempty"`
+	Choice        string               `json:"choice,omitempty"`
+	Score         *float64             `json:"score,omitempty"`
+	Confidence    *float64             `json:"confidence,omitempty"`
+	Refused       bool                 `json:"refused,omitempty"`
+	Probabilities *OrderedMap[float64] `json:"probabilities,omitempty"`
+}
+
+// QuorumVote captures diagnostics and raw answers from a single quorum member.
+type QuorumVote struct {
+	Member     string                        `json:"member"`
+	Model      string                        `json:"model,omitempty"`
+	Tier       string                        `json:"tier,omitempty"`
+	Wire       string                        `json:"wire,omitempty"`
+	Calibrated bool                          `json:"calibrated"`
+	LatencyMS  float64                       `json:"latency_ms,omitempty"`
+	Error      string                        `json:"error,omitempty"`
+	Answers    *OrderedMap[QuorumVoteAnswer] `json:"answers,omitempty"`
+}
+
 // ReplyMeta holds non-fatal diagnostics extracted from upstream HTTP responses.
 type ReplyMeta struct {
-	Wire               string   `json:"wire"`
-	Endpoint           string   `json:"endpoint,omitempty"`
-	RequestID          string   `json:"request_id,omitempty"`
-	LatencyMS          float64  `json:"latency_ms"`
-	Calibrated         bool     `json:"calibrated"`
-	CacheHit           bool     `json:"cache_hit,omitempty"`
-	Warnings           []string `json:"warnings,omitempty"`
-	DroppedFields      []string `json:"dropped_fields,omitempty"`
-	ScoreKind          string   `json:"score_kind,omitempty"`
-	Escalated          bool     `json:"escalated,omitempty"`
-	InitialTier        string   `json:"initial_tier,omitempty"`
-	EscalatedQuestions []string `json:"escalated_questions,omitempty"`
+	Wire               string       `json:"wire"`
+	Endpoint           string       `json:"endpoint,omitempty"`
+	RequestID          string       `json:"request_id,omitempty"`
+	LatencyMS          float64      `json:"latency_ms"`
+	Calibrated         bool         `json:"calibrated"`
+	CacheHit           bool         `json:"cache_hit,omitempty"`
+	Warnings           []string     `json:"warnings,omitempty"`
+	DroppedFields      []string     `json:"dropped_fields,omitempty"`
+	ScoreKind          string       `json:"score_kind,omitempty"`
+	Escalated          bool         `json:"escalated,omitempty"`
+	InitialTier        string       `json:"initial_tier,omitempty"`
+	EscalatedQuestions []string     `json:"escalated_questions,omitempty"`
+	Quorum             string       `json:"quorum,omitempty"`
+	QuorumVotes        []QuorumVote `json:"quorum_votes,omitempty"`
 }
 
 // Reply is the normalized response across all decision wires.
