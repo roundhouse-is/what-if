@@ -16,6 +16,7 @@ import (
 
 	"github.com/roundhouse-is/what-if/internal/decide"
 	"github.com/roundhouse-is/what-if/internal/media"
+	"github.com/roundhouse-is/what-if/internal/pack"
 	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
@@ -95,6 +96,7 @@ func isJSONNull(raw json.RawMessage) bool {
 
 // Options configures a golden-set evaluation run.
 type Options struct {
+	PackSpec       *pack.Pack
 	Questions      *wire.OrderedMap[wire.Question]
 	Model          string
 	MinConfidence  *float64
@@ -127,6 +129,7 @@ type GateStatus struct {
 type Report struct {
 	Model          string           `json:"model"`
 	Tier           string           `json:"tier,omitempty"`
+	Pack           *pack.Summary    `json:"pack,omitempty"`
 	Calibrated     bool             `json:"calibrated"`
 	Cases          int              `json:"cases"`
 	Samples        int              `json:"samples"`
@@ -157,14 +160,24 @@ func Run(ctx context.Context, svc *decide.Service, r io.Reader, opts Options) (R
 	if svc == nil {
 		return Report{}, errors.New("decide service is nil")
 	}
-	if opts.Questions != nil {
-		for _, entry := range opts.Questions.Entries {
+	if svc.Cfg.LockPacks && opts.PackSpec == nil {
+		return Report{}, errors.New("pack is required because lock_packs is enabled; ad-hoc questions are disabled")
+	}
+	effectiveQs := opts.Questions
+	if opts.PackSpec != nil {
+		if opts.Questions != nil && opts.Questions.Len() > 0 {
+			return Report{}, errors.New("cannot combine pack with ad-hoc questions")
+		}
+		effectiveQs = opts.PackSpec.WireQuestions()
+	}
+	if effectiveQs != nil {
+		for _, entry := range effectiveQs.Entries {
 			if entry.Value.Type == "span" {
 				return Report{}, fmt.Errorf("what-if eval supports noul, choice, and score questions; got span (%q)", entry.Key)
 			}
 		}
 	}
-	if err := decide.ValidateQuestions(svc.Cfg, opts.Questions); err != nil {
+	if err := decide.ValidateQuestions(svc.Cfg, effectiveQs); err != nil {
 		return Report{}, err
 	}
 	if opts.MinConfidence != nil && (*opts.MinConfidence < 0 || *opts.MinConfidence > 1) {
@@ -249,7 +262,7 @@ func Run(ctx context.Context, svc *decide.Service, r io.Reader, opts Options) (R
 				cancel()
 				return
 			}
-			for _, entry := range opts.Questions.Entries {
+			for _, entry := range effectiveQs.Entries {
 				if exp, ok := c.Expected[entry.Key]; ok {
 					if err := ValidateExpected(entry.Key, entry.Value, exp); err != nil {
 						rerr = fmt.Errorf("dataset line %d (case %q): %w", lineNo, c.ID, err)
@@ -304,7 +317,7 @@ func Run(ctx context.Context, svc *decide.Service, r io.Reader, opts Options) (R
 
 	var (
 		allSamples  []Sample
-		byQuestion  = make(map[string][]Sample, opts.Questions.Len())
+		byQuestion  = make(map[string][]Sample, effectiveQs.Len())
 		caseCount   int
 		firstErr    error
 		model       string
@@ -356,8 +369,8 @@ func Run(ctx context.Context, svc *decide.Service, r io.Reader, opts Options) (R
 	}
 
 	overall := ComputeMetrics(allSamples, thresholds, bins, targetAcc)
-	qReports := make([]QuestionReport, 0, opts.Questions.Len())
-	for _, entry := range opts.Questions.Entries {
+	qReports := make([]QuestionReport, 0, effectiveQs.Len())
+	for _, entry := range effectiveQs.Entries {
 		qSamples := byQuestion[entry.Key]
 		if len(qSamples) == 0 {
 			continue
@@ -375,9 +388,16 @@ func Run(ctx context.Context, svc *decide.Service, r io.Reader, opts Options) (R
 		calibrated = false
 	}
 
+	var packSummary *pack.Summary
+	if opts.PackSpec != nil {
+		sum := opts.PackSpec.Summary()
+		packSummary = &sum
+	}
+
 	return Report{
 		Model:          model,
 		Tier:           tier,
+		Pack:           packSummary,
 		Calibrated:     calibrated,
 		Cases:          caseCount,
 		Samples:        len(allSamples),
@@ -392,21 +412,28 @@ func Run(ctx context.Context, svc *decide.Service, r io.Reader, opts Options) (R
 }
 
 func evaluateCase(ctx context.Context, svc *decide.Service, c Case, opts Options) evalResult {
-	single, _, err := svc.Decide(ctx, decide.DecideRequest{
+	req := decide.DecideRequest{
 		State:         c.State,
 		HasState:      c.HasState,
 		Media:         c.Media,
-		Questions:     opts.Questions,
 		Model:         opts.Model,
 		MinConfidence: opts.MinConfidence,
 		Escalate:      opts.Escalate,
-	})
+	}
+	qs := opts.Questions
+	if opts.PackSpec != nil {
+		req.PackSpec = opts.PackSpec
+		qs = opts.PackSpec.WireQuestions()
+	} else {
+		req.Questions = opts.Questions
+	}
+	single, _, err := svc.Decide(ctx, req)
 	if err != nil {
 		return evalResult{err: fmt.Errorf("case %q: %w", c.ID, err)}
 	}
 
 	var samples []Sample
-	for _, entry := range opts.Questions.Entries {
+	for _, entry := range qs.Entries {
 		exp, ok := c.Expected[entry.Key]
 		if !ok {
 			continue
@@ -414,6 +441,9 @@ func evaluateCase(ctx context.Context, svc *decide.Service, c Case, opts Options
 		ans, ansOK := single.Answers.Get(entry.Key)
 		if !ansOK {
 			return evalResult{err: fmt.Errorf("case %q: upstream reply missing answer for question %q", c.ID, entry.Key)}
+		}
+		if ans.Skipped {
+			continue
 		}
 		s, err := ExtractSample(c.ID, entry.Key, entry.Value, ans, exp)
 		if err != nil {
@@ -433,7 +463,11 @@ func evaluateCase(ctx context.Context, svc *decide.Service, c Case, opts Options
 
 func evaluateGates(svc *decide.Service, opts Options, targetAcc float64, overall Metrics, samples []Sample) GateStatus {
 	var tierMin float64
-	if target, err := svc.Cfg.ResolveTarget(opts.Model, false); err == nil {
+	model := opts.Model
+	if model == "" && opts.PackSpec != nil {
+		model = opts.PackSpec.Model
+	}
+	if target, err := svc.Cfg.ResolveTarget(model, false); err == nil {
 		tierMin = target.MinConfidence
 	}
 
@@ -443,6 +477,9 @@ func evaluateGates(svc *decide.Service, opts Options, targetAcc float64, overall
 	switch {
 	case opts.MinConfidence != nil:
 		opThreshold = *opts.MinConfidence
+		hasOp = true
+	case opts.PackSpec != nil && opts.PackSpec.MinConfidence != nil:
+		opThreshold = *opts.PackSpec.MinConfidence
 		hasOp = true
 	case tierMin > 0:
 		opThreshold = tierMin

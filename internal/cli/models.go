@@ -37,6 +37,27 @@ func newModelsCmd(flags *PersistentFlags) *cobra.Command {
 			}
 			_ = tw.Flush()
 
+			if len(res.Packs) > 0 {
+				_, _ = fmt.Fprintln(out, "\nDECISION PACKS:")
+				ptw := newTabWriter(out)
+				_, _ = fmt.Fprintln(ptw, "NAME\tVERSION\tQUESTIONS\tPASS_IF\tMODEL")
+				for _, p := range res.Packs {
+					passIf := "no"
+					if p.HasPassIf {
+						passIf = "yes"
+					}
+					pm := "-"
+					if p.Model != "" {
+						pm = p.Model
+					}
+					_, _ = fmt.Fprintf(ptw, "%s\t%s\t%d\t%s\t%s\n", p.Name, p.Version, p.QuestionCount, passIf, pm)
+				}
+				_ = ptw.Flush()
+			}
+			if res.LockPacks {
+				_, _ = fmt.Fprintln(out, "\npacks: locked (ad-hoc questions disabled)")
+			}
+
 			if res.Media.Enabled {
 				_, _ = fmt.Fprintf(out, "\nmedia: modalities=%s transports=%s ffmpeg=%t\n",
 					strings.Join(res.Media.Modalities, ","),

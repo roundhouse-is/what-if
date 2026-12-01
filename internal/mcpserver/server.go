@@ -14,6 +14,7 @@ import (
 	"github.com/roundhouse-is/what-if/internal/config"
 	"github.com/roundhouse-is/what-if/internal/decide"
 	"github.com/roundhouse-is/what-if/internal/media"
+	"github.com/roundhouse-is/what-if/internal/pack"
 	"github.com/roundhouse-is/what-if/internal/version"
 	"github.com/roundhouse-is/what-if/internal/wire"
 )
@@ -33,11 +34,14 @@ func New(svc *decide.Service) *mcp.Server {
 		Version: version.Version,
 	}, &mcp.ServerOptions{
 		Capabilities: caps,
-		Instructions: serverInstructions(svc.Cfg, svc.FFmpegAvailable),
+		Instructions: serverInstructionsWithPacks(svc.Cfg, svc.FFmpegAvailable, svc.Packs),
 	})
 
 	if err := registerSkills(srv); err != nil {
 		panic(fmt.Sprintf("what-if: register bundled skills: %v", err))
+	}
+	if err := registerPackResources(srv, svc); err != nil {
+		panic(fmt.Sprintf("what-if: register pack resources: %v", err))
 	}
 
 	roAnnotations := &mcp.ToolAnnotations{
@@ -56,7 +60,7 @@ func New(svc *decide.Service) *mcp.Server {
 		Name:        "decide",
 		Title:       "Decide",
 		Description: decideDesc,
-		InputSchema: buildDecideSchema(svc.Cfg, svc.FFmpegAvailable),
+		InputSchema: buildDecideSchema(svc.Cfg, svc.FFmpegAvailable, svc.Packs),
 		Annotations: roAnnotations,
 	}, handleDecide(svc))
 
@@ -64,7 +68,7 @@ func New(svc *decide.Service) *mcp.Server {
 		Name:        "what_if",
 		Title:       "What-If Comparison",
 		Description: "Use when choosing between 2..16 candidate plans, patches, or state variants: compare counterfactual scenarios (state or RFC 7396 merge patch) against one shared question rubric to surface ranking deltas and choice flips.",
-		InputSchema: buildWhatIfSchema(svc.Cfg, svc.FFmpegAvailable),
+		InputSchema: buildWhatIfSchema(svc.Cfg, svc.FFmpegAvailable, svc.Packs),
 		Annotations: roAnnotations,
 	}, handleWhatIf(svc))
 
@@ -99,7 +103,7 @@ func handleDecide(svc *decide.Service) mcp.ToolHandler {
 		if err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
-		if err := rejectUnknownKeys(raw, "state", "media", "items", "questions", "filter", "model", "min_confidence", "escalate", "cache_key"); err != nil {
+		if err := rejectUnknownKeys(raw, "state", "media", "items", "pack", "questions", "filter", "model", "min_confidence", "escalate", "cache_key"); err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
 
@@ -118,6 +122,11 @@ func handleDecide(svc *decide.Service) mcp.ToolHandler {
 		if v, ok := raw["items"]; ok {
 			if err := unmarshalUnwrappedContainer(v, '{', &dr.Items); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid items: %w", err)), nil
+			}
+		}
+		if v, ok := raw["pack"]; ok {
+			if err := json.Unmarshal(v, &dr.Pack); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid pack: %w", err)), nil
 			}
 		}
 		if v, ok := raw["questions"]; ok {
@@ -169,7 +178,7 @@ func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
 		if err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
-		if err := rejectUnknownKeys(raw, "base_state", "include_baseline", "scenarios", "questions", "model", "min_confidence", "escalate"); err != nil {
+		if err := rejectUnknownKeys(raw, "base_state", "include_baseline", "scenarios", "pack", "questions", "model", "min_confidence", "escalate"); err != nil {
 			return toolError(ctx, svc.Cfg, err), nil
 		}
 
@@ -188,6 +197,11 @@ func handleWhatIf(svc *decide.Service) mcp.ToolHandler {
 		if v, ok := raw["scenarios"]; ok {
 			if err := unmarshalUnwrappedContainer(v, '{', &wr.Scenarios); err != nil {
 				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid scenarios: %w", err)), nil
+			}
+		}
+		if v, ok := raw["pack"]; ok {
+			if err := json.Unmarshal(v, &wr.Pack); err != nil {
+				return toolError(ctx, svc.Cfg, fmt.Errorf("invalid pack: %w", err)), nil
 			}
 		}
 		if v, ok := raw["questions"]; ok {
@@ -431,7 +445,39 @@ func toolError(ctx context.Context, cfg config.Config, err error) *mcp.CallToolR
 	}
 }
 
-func buildDecideSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
+func applyPackSchema(props map[string]any, baseRequired []string, cfg config.Config, packs *pack.Registry) []string {
+	hasPacks := packs != nil && packs.Len() > 0
+	if hasPacks {
+		desc := "Optional named Decision Pack loaded from pack_dirs (cannot be combined with questions; inspect via pack://<name> resources)."
+		if cfg.LockPacks {
+			desc = "Required named Decision Pack loaded from pack_dirs while lock_packs is enabled (inspect via pack://<name> resources)."
+		}
+		props["pack"] = map[string]any{
+			"type":        "string",
+			"enum":        packs.Names(),
+			"description": desc,
+		}
+	} else if cfg.LockPacks {
+		props["pack"] = map[string]any{
+			"type":        "string",
+			"enum":        []string{},
+			"description": "Named Decision Pack required while lock_packs is enabled (no packs currently loaded).",
+		}
+	}
+
+	required := make([]string, 0, len(baseRequired)+1)
+	required = append(required, baseRequired...)
+	switch {
+	case cfg.LockPacks:
+		delete(props, "questions")
+		required = append(required, "pack")
+	case !hasPacks:
+		required = append(required, "questions")
+	}
+	return required
+}
+
+func buildDecideSchema(cfg config.Config, ffmpegAvailable bool, packs *pack.Registry) map[string]any {
 	props := map[string]any{
 		"state": map[string]any{
 			"description": "Structured JSON value, string, or null representing the evaluation subject (or shared context when items is provided).",
@@ -462,15 +508,19 @@ func buildDecideSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
 	if cfg.MediaEnabled() {
 		props["media"] = mediaArraySchema(cfg, ffmpegAvailable)
 	}
-	return map[string]any{
+	required := applyPackSchema(props, nil, cfg, packs)
+	schema := map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"required":             []string{"questions"},
 		"properties":           props,
 	}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return schema
 }
 
-func buildWhatIfSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
+func buildWhatIfSchema(cfg config.Config, ffmpegAvailable bool, packs *pack.Registry) map[string]any {
 	scenarioProps := map[string]any{
 		"state": map[string]any{"description": "Explicit scenario state replacing base_state."},
 		"patch": map[string]any{"description": "RFC 7396 JSON merge patch applied over base_state."},
@@ -481,42 +531,44 @@ func buildWhatIfSchema(cfg config.Config, ffmpegAvailable bool) map[string]any {
 		scenarioProps["media"] = mediaArraySchema(cfg, ffmpegAvailable)
 		scenariosDesc = "2 to 16 named scenarios as a native JSON object; each provides either state or RFC 7396 merge patch over base_state, plus optional media/model."
 	}
+	props := map[string]any{
+		"base_state": map[string]any{
+			"description": "Optional shared baseline JSON state before per-scenario patches.",
+		},
+		"include_baseline": map[string]any{
+			"type":        "boolean",
+			"description": "Evaluate base_state as a baseline anchor for signed deltas_vs_base, flips_vs_base, and sensitivity ranking (defaults to true when base_state and at least one scenario patch are present).",
+		},
+		"scenarios": map[string]any{
+			"type":          "object",
+			"minProperties": decide.MinWhatIfScenarios,
+			"maxProperties": decide.MaxWhatIfScenarios,
+			"description":   scenariosDesc,
+			"additionalProperties": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"properties":           scenarioProps,
+			},
+		},
+		"questions": questionsSchema(cfg),
+		"model":     modelPropertySchema(cfg),
+		"min_confidence": map[string]any{
+			"type":        "number",
+			"minimum":     0,
+			"maximum":     1,
+			"description": "Optional abstention threshold in [0, 1].",
+		},
+		"escalate": map[string]any{
+			"type":        "boolean",
+			"description": "Optional override for tier cascading across scenarios.",
+		},
+	}
+	required := applyPackSchema(props, []string{"scenarios"}, cfg, packs)
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"required":             []string{"scenarios", "questions"},
-		"properties": map[string]any{
-			"base_state": map[string]any{
-				"description": "Optional shared baseline JSON state before per-scenario patches.",
-			},
-			"include_baseline": map[string]any{
-				"type":        "boolean",
-				"description": "Evaluate base_state as a baseline anchor for signed deltas_vs_base, flips_vs_base, and sensitivity ranking (defaults to true when base_state and at least one scenario patch are present).",
-			},
-			"scenarios": map[string]any{
-				"type":          "object",
-				"minProperties": decide.MinWhatIfScenarios,
-				"maxProperties": decide.MaxWhatIfScenarios,
-				"description":   scenariosDesc,
-				"additionalProperties": map[string]any{
-					"type":                 "object",
-					"additionalProperties": false,
-					"properties":           scenarioProps,
-				},
-			},
-			"questions": questionsSchema(cfg),
-			"model":     modelPropertySchema(cfg),
-			"min_confidence": map[string]any{
-				"type":        "number",
-				"minimum":     0,
-				"maximum":     1,
-				"description": "Optional abstention threshold in [0, 1].",
-			},
-			"escalate": map[string]any{
-				"type":        "boolean",
-				"description": "Optional override for tier cascading across scenarios.",
-			},
-		},
+		"required":             required,
+		"properties":           props,
 	}
 }
 

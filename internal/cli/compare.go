@@ -17,10 +17,12 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 	var includeBaseline bool
 	var noBaseline bool
 	var scenarioSpecs []string
+	var packRef string
 	var qf questionFlags
 	var ef escalateFlags
 	var minConf float64
 	var failUncertain bool
+	var failVerdict bool
 	var jsonOut bool
 
 	cmd := &cobra.Command{
@@ -44,11 +46,14 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			qs, err := qf.build()
+			p, qs, hasSpans, err := resolveCLIPack(svc.Packs, packRef, qf)
 			if err != nil {
 				return err
 			}
-			if len(qf.Span) > 0 {
+			if err := validatePackFailVerdict(p, failVerdict); err != nil {
+				return err
+			}
+			if hasSpans {
 				svc.Cfg.EnableSpans = true
 			}
 			escOpt, err := ef.resolve()
@@ -60,6 +65,7 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 				BaseState:    baseVal,
 				HasBaseState: hasBase,
 				Scenarios:    scenarios,
+				PackSpec:     p,
 				Questions:    qs,
 				Model:        flags.Model,
 				Escalate:     escOpt,
@@ -88,6 +94,11 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 				renderCompareTable(cmd, res)
 			}
 
+			if failVerdict {
+				if err := checkCompareVerdictExit(res); err != nil {
+					return err
+				}
+			}
 			if failUncertain && anyUncertainScenario(res) {
 				return &ExitError{Code: 2, Err: errors.New("one or more scenario answers fell below min_confidence")}
 			}
@@ -100,10 +111,12 @@ func newCompareCmd(flags *PersistentFlags) *cobra.Command {
 	f.BoolVar(&includeBaseline, "include-baseline", false, "Force evaluating base_state as a baseline anchor")
 	f.BoolVar(&noBaseline, "no-baseline", false, "Skip evaluating base_state as a baseline anchor")
 	f.StringArrayVar(&scenarioSpecs, "scenario", nil, "Candidate scenario: name=@file or name=value (repeatable, 2..16)")
+	f.StringVar(&packRef, "pack", "", "Named decision pack or path to .toml/.json pack file")
 	addQuestionFlags(cmd, &qf)
 	addEscalateFlags(cmd, &ef)
 	f.Float64Var(&minConf, "min-confidence", 0, "Override abstention confidence threshold [0, 1]")
 	f.BoolVar(&failUncertain, "fail-uncertain", false, "Exit with code 2 if any answer has uncertain=true")
+	f.BoolVar(&failVerdict, "fail-verdict", false, "Exit with code 1 if any scenario pack verdict fails or 2 if uncertain")
 	f.BoolVar(&jsonOut, "json", false, "Emit JSON output")
 	return cmd
 }
@@ -172,6 +185,9 @@ func renderCompareTable(cmd *cobra.Command, res decide.WhatIfResult) {
 		tier = "-"
 	}
 	_, _ = fmt.Fprintf(out, "model=%s  tier=%s  scenarios=%d  tokens=%d  latency=%.1fms\n", model, tier, res.Meta.ScenarioCount, res.Usage.TotalTokens, res.Meta.LatencyMS)
+	if res.Pack != nil {
+		_, _ = fmt.Fprintf(out, "pack=%s  version=%s\n", res.Pack.Name, res.Pack.Version)
+	}
 	tw := newTabWriter(out)
 	_, _ = fmt.Fprintln(tw, "QUESTION\tTYPE\tSUMMARY\tDETAIL")
 	for _, e := range res.Comparison.Entries {
@@ -258,6 +274,52 @@ func renderCompareTable(cmd *cobra.Command, res decide.WhatIfResult) {
 		}
 		_ = stw.Flush()
 	}
+
+	if res.Pack != nil && res.Scenarios != nil {
+		var verdicts []string
+		if res.Baseline != nil && res.Baseline.Pack != nil && res.Baseline.Pack.Verdict != "" {
+			verdicts = append(verdicts, fmt.Sprintf("baseline\t%s", res.Baseline.Pack.Verdict))
+		}
+		for _, se := range res.Scenarios.Entries {
+			if se.Value.Pack != nil && se.Value.Pack.Verdict != "" {
+				verdicts = append(verdicts, fmt.Sprintf("%s\t%s", se.Key, se.Value.Pack.Verdict))
+			}
+		}
+		if len(verdicts) > 0 {
+			_, _ = fmt.Fprintln(out)
+			vtw := newTabWriter(out)
+			_, _ = fmt.Fprintln(vtw, "SCENARIO\tVERDICT")
+			for _, line := range verdicts {
+				_, _ = fmt.Fprintln(vtw, line)
+			}
+			_ = vtw.Flush()
+		}
+	}
+}
+
+func checkCompareVerdictExit(res decide.WhatIfResult) error {
+	if res.Scenarios == nil {
+		return nil
+	}
+	var failed, uncertain []string
+	for _, e := range res.Scenarios.Entries {
+		if e.Value.Pack == nil {
+			continue
+		}
+		switch e.Value.Pack.Verdict {
+		case "fail":
+			failed = append(failed, e.Key)
+		case "uncertain":
+			uncertain = append(uncertain, e.Key)
+		}
+	}
+	if len(failed) > 0 {
+		return &ExitError{Code: 1, Err: fmt.Errorf("scenario pack verdict failed: %s", strings.Join(failed, ", "))}
+	}
+	if len(uncertain) > 0 {
+		return &ExitError{Code: 2, Err: fmt.Errorf("scenario pack verdict uncertain: %s", strings.Join(uncertain, ", "))}
+	}
+	return nil
 }
 
 func anyUncertainScenario(res decide.WhatIfResult) bool {

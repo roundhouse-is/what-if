@@ -14,10 +14,12 @@ import (
 func newAskCmd(flags *PersistentFlags) *cobra.Command {
 	var stateSpec string
 	var mediaPaths []string
+	var packRef string
 	var qf questionFlags
 	var ef escalateFlags
 	var minConf float64
 	var failUncertain bool
+	var failVerdict bool
 	var jsonOut bool
 
 	cmd := &cobra.Command{
@@ -34,11 +36,14 @@ func newAskCmd(flags *PersistentFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			qs, err := qf.build()
+			p, qs, hasSpans, err := resolveCLIPack(svc.Packs, packRef, qf)
 			if err != nil {
 				return err
 			}
-			if len(qf.Span) > 0 {
+			if err := validatePackFailVerdict(p, failVerdict); err != nil {
+				return err
+			}
+			if hasSpans {
 				svc.Cfg.EnableSpans = true
 			}
 			escOpt, err := ef.resolve()
@@ -47,10 +52,10 @@ func newAskCmd(flags *PersistentFlags) *cobra.Command {
 			}
 
 			mediaInputs := make([]media.Input, 0, len(mediaPaths))
-			for _, p := range mediaPaths {
-				p = strings.TrimSpace(p)
-				if p != "" {
-					mediaInputs = append(mediaInputs, media.Input{Path: p})
+			for _, mp := range mediaPaths {
+				mp = strings.TrimSpace(mp)
+				if mp != "" {
+					mediaInputs = append(mediaInputs, media.Input{Path: mp})
 				}
 			}
 
@@ -58,6 +63,7 @@ func newAskCmd(flags *PersistentFlags) *cobra.Command {
 				State:     stateVal,
 				HasState:  hasState,
 				Media:     mediaInputs,
+				PackSpec:  p,
 				Questions: qs,
 				Model:     flags.Model,
 				Escalate:  escOpt,
@@ -82,6 +88,14 @@ func newAskCmd(flags *PersistentFlags) *cobra.Command {
 				}
 			}
 
+			if failVerdict && single.Pack != nil {
+				switch single.Pack.Verdict {
+				case "fail":
+					return &ExitError{Code: 1, Err: fmt.Errorf("pack %q verdict: fail", single.Pack.Name)}
+				case "uncertain":
+					return &ExitError{Code: 2, Err: fmt.Errorf("pack %q verdict: uncertain", single.Pack.Name)}
+				}
+			}
 			if failUncertain && hasUncertainAnswer(single) {
 				return &ExitError{Code: 2, Err: errors.New("one or more answers fell below min_confidence")}
 			}
@@ -92,10 +106,12 @@ func newAskCmd(flags *PersistentFlags) *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&stateSpec, "state", "", "Input state string, JSON, @filepath, or '-' for stdin")
 	f.StringArrayVar(&mediaPaths, "media", nil, "Local image, audio, video, or document path (repeatable)")
+	f.StringVar(&packRef, "pack", "", "Named decision pack or path to .toml/.json pack file")
 	addQuestionFlags(cmd, &qf)
 	addEscalateFlags(cmd, &ef)
 	f.Float64Var(&minConf, "min-confidence", 0, "Override abstention confidence threshold [0, 1]")
 	f.BoolVar(&failUncertain, "fail-uncertain", false, "Exit with code 2 if any answer has uncertain=true")
+	f.BoolVar(&failVerdict, "fail-verdict", false, "Exit with code 1 on pack fail verdict or 2 on uncertain verdict")
 	f.BoolVar(&jsonOut, "json", false, "Emit JSON output")
 	return cmd
 }
@@ -107,6 +123,13 @@ func renderAskTable(cmd *cobra.Command, res *decide.DecideResult) {
 		tier = "-"
 	}
 	_, _ = fmt.Fprintf(out, "model=%s  tier=%s  calibrated=%t  tokens=%d  latency=%.1fms\n", res.Model, tier, res.Calibrated, res.Usage.TotalTokens, res.Meta.LatencyMS)
+	if res.Pack != nil {
+		verdict := res.Pack.Verdict
+		if verdict == "" {
+			verdict = "-"
+		}
+		_, _ = fmt.Fprintf(out, "pack=%s  version=%s  verdict=%s\n", res.Pack.Name, res.Pack.Version, verdict)
+	}
 	tw := newTabWriter(out)
 	_, _ = fmt.Fprintln(tw, "ID\tTYPE\tANSWER\tCONFIDENCE\tUNCERTAIN")
 	for _, e := range res.Answers.Entries {

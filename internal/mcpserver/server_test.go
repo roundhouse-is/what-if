@@ -1130,3 +1130,219 @@ func TestMCPDecideEscalateOverride(t *testing.T) {
 		t.Fatalf("expected baseline, sensitivity, and deltas_vs_base on what_if: %s", toolText(wiRes))
 	}
 }
+
+func TestMCPDecisionPacksAndLockPacks(t *testing.T) {
+	srvHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			State     string                          `json:"state"`
+			Questions *wire.OrderedMap[wire.Question] `json:"questions"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		ans := make(map[string]any)
+		for _, k := range req.Questions.Keys() {
+			switch k {
+			case "needs_review":
+				if strings.Contains(req.State, "trivial") {
+					ans[k] = map[string]any{"type": "noul", "noul": 0.05}
+				} else {
+					ans[k] = map[string]any{"type": "noul", "noul": 0.92}
+				}
+			case "risky":
+				if strings.Contains(req.State, "danger") {
+					ans[k] = map[string]any{"type": "noul", "noul": 0.90}
+				} else {
+					ans[k] = map[string]any{"type": "noul", "noul": 0.08}
+				}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "clef-flash", "answers": ans})
+	}))
+	defer srvHTTP.Close()
+
+	packDir := t.TempDir()
+	packBody := `
+schema_version = "1"
+name = "gate"
+version = "1.2"
+description = "PR gate"
+model = "fast"
+pass_if = "needs_review == false || risky == false"
+
+[questions.needs_review]
+type = "noul"
+instructions = "Needs security review?"
+
+[questions.risky]
+type = "noul"
+instructions = "Introduces vulnerability?"
+when = "needs_review == true"
+`
+	if err := os.WriteFile(filepath.Join(packDir, "gate.toml"), []byte(packBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	connect := func(t *testing.T, lockPacks bool) (*mcp.ClientSession, context.Context) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		t.Cleanup(cancel)
+		cfg := config.Default()
+		cfg.BaseURL = srvHTTP.URL
+		cfg.Wire = "systemone"
+		cfg.MinConfidence = 0.70
+		cfg.PackDirs = []string{packDir}
+		cfg.LockPacks = lockPacks
+		cfg.Tiers["fast"] = config.TierConfig{Model: "clef-flash"}
+
+		svc := decide.NewService(cfg)
+		if err := svc.InitPacks(); err != nil {
+			t.Fatalf("InitPacks: %v", err)
+		}
+		ct, st := mcp.NewInMemoryTransports()
+		srv := New(svc)
+		go func() { _ = srv.Run(ctx, st) }()
+		client := mcp.NewClient(&mcp.Implementation{Name: "pack-test", Version: "1.0.0"}, nil)
+		sess, err := client.Connect(ctx, ct, nil)
+		if err != nil {
+			t.Fatalf("connect: %v", err)
+		}
+		t.Cleanup(func() { _ = sess.Close() })
+		return sess, ctx
+	}
+
+	// 1. Unlocked mode with packs loaded.
+	sess, ctx := connect(t, false)
+
+	// Verify no MCP prompts are registered.
+	if lp, lpErr := sess.ListPrompts(ctx, nil); lpErr == nil && len(lp.Prompts) > 0 {
+		t.Fatalf("expected 0 MCP prompts, got %+v", lp.Prompts)
+	}
+
+	// Verify pack://gate resource is listed and readable as canonical JSON.
+	lr, err := sess.ListResources(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListResources: %v", err)
+	}
+	foundPackRes := false
+	for _, r := range lr.Resources {
+		if r.URI == "pack://gate" && r.MIMEType == "application/json" {
+			foundPackRes = true
+		}
+	}
+	if !foundPackRes {
+		t.Fatalf("pack://gate resource missing from ListResources: %+v", lr.Resources)
+	}
+	rr, err := sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: "pack://gate"})
+	if err != nil || len(rr.Contents) != 1 {
+		t.Fatalf("unexpected ReadResource pack://gate: err=%v rr=%+v", err, rr)
+	}
+	var packResDoc struct {
+		SchemaVersion string `json:"schema_version"`
+		Name          string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(rr.Contents[0].Text), &packResDoc); err != nil || packResDoc.Name != "gate" || packResDoc.SchemaVersion != "1" {
+		t.Fatalf("unexpected pack://gate resource JSON: err=%v text=%q", err, rr.Contents[0].Text)
+	}
+
+	// Verify unlocked schema includes pack enum AND questions, and drops questions from required.
+	lt, err := sess.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range lt.Tools {
+		if tl.Name != "decide" {
+			continue
+		}
+		raw, _ := json.Marshal(tl.InputSchema)
+		var sch struct {
+			Required   []string                  `json:"required"`
+			Properties map[string]map[string]any `json:"properties"`
+		}
+		_ = json.Unmarshal(raw, &sch)
+		if _, hasPack := sch.Properties["pack"]; !hasPack {
+			t.Fatalf("expected pack property in decide schema: %s", raw)
+		}
+		if _, hasQ := sch.Properties["questions"]; !hasQ {
+			t.Fatalf("expected questions property in unlocked decide schema: %s", raw)
+		}
+		if slices.Contains(sch.Required, "questions") {
+			t.Fatalf("questions should not be required when packs are loaded: %v", sch.Required)
+		}
+	}
+
+	// Call decide and what_if using pack="gate".
+	dRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"pack":  "gate",
+			"state": "trivial change",
+		},
+	})
+	if err != nil || dRes.IsError {
+		t.Fatalf("decide with pack failed: err=%v text=%s", err, toolText(dRes))
+	}
+	var dDoc struct {
+		Pack struct {
+			Name    string `json:"name"`
+			Verdict string `json:"verdict"`
+		} `json:"pack"`
+		Answers map[string]struct {
+			Skipped bool `json:"skipped"`
+		} `json:"answers"`
+	}
+	mustDecodeToolJSON(t, dRes, &dDoc)
+	if dDoc.Pack.Name != "gate" || dDoc.Pack.Verdict != "pass" || !dDoc.Answers["risky"].Skipped {
+		t.Fatalf("unexpected decide pack response: %+v", dDoc)
+	}
+
+	wiRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "what_if",
+		Arguments: map[string]any{
+			"pack": "gate",
+			"scenarios": map[string]any{
+				"safe":   map[string]any{"state": "trivial patch"},
+				"unsafe": map[string]any{"state": "review danger patch"},
+			},
+		},
+	})
+	if err != nil || wiRes.IsError {
+		t.Fatalf("what_if with pack failed: err=%v text=%s", err, toolText(wiRes))
+	}
+	if !strings.Contains(toolText(wiRes), `"verdict":"fail"`) {
+		t.Fatalf("expected fail verdict in what_if response: %s", toolText(wiRes))
+	}
+
+	// 2. LockPacks=true omits questions from schema, requires pack, and rejects ad-hoc questions.
+	lockSess, lockCtx := connect(t, true)
+	ltLock, err := lockSess.ListTools(lockCtx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range ltLock.Tools {
+		if tl.Name != "decide" && tl.Name != "what_if" {
+			continue
+		}
+		raw, _ := json.Marshal(tl.InputSchema)
+		var sch struct {
+			Required   []string                  `json:"required"`
+			Properties map[string]map[string]any `json:"properties"`
+		}
+		_ = json.Unmarshal(raw, &sch)
+		if _, hasQ := sch.Properties["questions"]; hasQ {
+			t.Fatalf("lock_packs=true should omit questions from %s schema: %s", tl.Name, raw)
+		}
+		if !slices.Contains(sch.Required, "pack") {
+			t.Fatalf("lock_packs=true should require pack on %s: %v", tl.Name, sch.Required)
+		}
+	}
+
+	rejectedRes, err := lockSess.CallTool(lockCtx, &mcp.CallToolParams{
+		Name: "decide",
+		Arguments: map[string]any{
+			"state":     "trivial",
+			"questions": map[string]any{"q": map[string]any{"type": "noul", "instructions": "Ok?"}},
+		},
+	})
+	if err != nil || !rejectedRes.IsError || !strings.Contains(toolText(rejectedRes), "lock_packs") {
+		t.Fatalf("expected lock_packs rejection calling decide with ad-hoc questions, got err=%v text=%s", err, toolText(rejectedRes))
+	}
+}

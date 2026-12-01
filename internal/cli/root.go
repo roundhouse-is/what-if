@@ -14,6 +14,7 @@ import (
 
 	"github.com/roundhouse-is/what-if/internal/config"
 	"github.com/roundhouse-is/what-if/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/pack"
 	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
@@ -159,6 +160,10 @@ func loadService(flags *PersistentFlags) (*decide.Service, error) {
 	}
 	svc := decide.NewService(cfg)
 	if err := svc.InitWireStorage(); err != nil {
+		_ = svc.Close()
+		return nil, err
+	}
+	if err := svc.InitPacks(); err != nil {
 		_ = svc.Close()
 		return nil, err
 	}
@@ -404,7 +409,52 @@ func splitCriteriaSpec(spec string, minItems int) (string, string, []string, err
 	return id, instr, opts, nil
 }
 
+func (qf questionFlags) hasAny() bool {
+	return len(qf.Noul) > 0 || len(qf.Choice) > 0 || len(qf.Score) > 0 || len(qf.Span) > 0 || strings.TrimSpace(qf.QuestionsFile) != ""
+}
+
+func resolveCLIPack(reg *pack.Registry, packRef string, qf questionFlags) (*pack.Pack, *wire.OrderedMap[wire.Question], bool, error) {
+	if strings.TrimSpace(packRef) != "" {
+		if qf.hasAny() {
+			return nil, nil, false, errors.New("cannot combine --pack with --noul, --choice, --score, --span, or --questions-file")
+		}
+		p, err := pack.Resolve(reg, packRef, true)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		hasSpan := false
+		for _, entry := range p.Questions.Entries {
+			if entry.Value.Question.Type == "span" {
+				hasSpan = true
+				break
+			}
+		}
+		return p, nil, hasSpan, nil
+	}
+	qs, err := qf.build()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return nil, qs, len(qf.Span) > 0, nil
+}
+
+func validatePackFailVerdict(p *pack.Pack, failVerdict bool) error {
+	if !failVerdict {
+		return nil
+	}
+	if p == nil || strings.TrimSpace(p.PassIf) == "" {
+		return errors.New("--fail-verdict requires --pack pointing to a decision pack with a pass_if predicate")
+	}
+	return nil
+}
+
 func formatAnswerSummary(a decide.EnrichedAnswer) string {
+	if a.Skipped {
+		if a.SkippedReason != "" {
+			return "SKIPPED (" + a.SkippedReason + ")"
+		}
+		return "SKIPPED"
+	}
 	switch a.Type {
 	case "noul":
 		if a.Noul == nil {

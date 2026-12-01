@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/internal/pack"
 )
 
 // ServerInstructions builds concise MCP initialization guidance tailored to cfg.
@@ -15,6 +16,10 @@ func ServerInstructions(cfg config.Config) string {
 }
 
 func serverInstructions(cfg config.Config, ffmpegAvailable bool) string {
+	return serverInstructionsWithPacks(cfg, ffmpegAvailable, nil)
+}
+
+func serverInstructionsWithPacks(cfg config.Config, ffmpegAvailable bool, packs *pack.Registry) string {
 	var b strings.Builder
 	if cfg.MediaEnabled() {
 		b.WriteString("what-if evaluates structured, calibrated decisions over state and media in a single pass; use it after search or retrieval to filter or rank candidates, or before acting to gate decisions.\n")
@@ -82,6 +87,12 @@ func serverInstructions(cfg config.Config, ffmpegAvailable bool) string {
 	}
 	if cfg.LockTiers {
 		b.WriteString(" Tier locking is active: raw model IDs are rejected.")
+	}
+	if packs != nil && packs.Len() > 0 {
+		fmt.Fprintf(&b, "\n- Loaded decision packs: %s (inspect schemas via pack://<name> resources; pass pack=\"<name>\" on decide/what_if).", strings.Join(packs.Names(), ", "))
+	}
+	if cfg.LockPacks {
+		b.WriteString("\n- Pack locking is active: pass pack=\"<name>\"; ad-hoc questions are disabled.")
 	}
 	b.WriteString("\n- Full decision playbook skill: read skill://what-if/SKILL.md via skills/list or resources/read.")
 	return b.String()

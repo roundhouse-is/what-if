@@ -15,6 +15,7 @@ import (
 
 func newEvalCmd(flags *PersistentFlags) *cobra.Command {
 	var datasetPath string
+	var packRef string
 	var qf questionFlags
 	var ef escalateFlags
 	var thresholdsSpec string
@@ -41,7 +42,7 @@ func newEvalCmd(flags *PersistentFlags) *cobra.Command {
 			}
 			defer func() { _ = svc.Close() }()
 
-			qs, err := qf.build()
+			p, qs, _, err := resolveCLIPack(svc.Packs, packRef, qf)
 			if err != nil {
 				return err
 			}
@@ -55,6 +56,7 @@ func newEvalCmd(flags *PersistentFlags) *cobra.Command {
 			}
 
 			opts := eval.Options{
+				PackSpec:       p,
 				Questions:      qs,
 				Model:          flags.Model,
 				Escalate:       escOpt,
@@ -117,6 +119,7 @@ func newEvalCmd(flags *PersistentFlags) *cobra.Command {
 
 	f := cmd.Flags()
 	f.StringVar(&datasetPath, "dataset", "", "Path to labeled JSONL evaluation dataset (or '-' for stdin)")
+	f.StringVar(&packRef, "pack", "", "Named decision pack or path to .toml/.json pack file")
 	addQuestionFlags(cmd, &qf)
 	addEscalateFlags(cmd, &ef)
 	f.StringVar(&thresholdsSpec, "thresholds", "0.0,0.5,0.6,0.7,0.75,0.8,0.85,0.9,0.95", "Comma-separated min_confidence thresholds to sweep")
@@ -167,6 +170,9 @@ func renderEvalTable(out io.Writer, rep eval.Report) {
 		model, tier, rep.Calibrated, rep.Cases, rep.Samples,
 		rep.Overall.Accuracy, rep.Overall.ECE, rep.Overall.ACE, rep.Overall.Brier, rep.Overall.LogLoss, rep.Overall.AURC, rep.LatencyMS,
 	)
+	if rep.Pack != nil {
+		_, _ = fmt.Fprintf(out, "pack=%s  version=%s\n", rep.Pack.Name, rep.Pack.Version)
+	}
 
 	if len(rep.Questions) > 1 {
 		_, _ = fmt.Fprintln(out)

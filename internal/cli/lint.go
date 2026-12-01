@@ -8,9 +8,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/roundhouse-is/what-if/internal/lint"
+	"github.com/roundhouse-is/what-if/internal/pack"
 )
 
 func newLintCmd(flags *PersistentFlags) *cobra.Command {
+	var packRef string
 	var qf questionFlags
 	var ef escalateFlags
 	var semantic bool
@@ -36,21 +38,38 @@ func newLintCmd(flags *PersistentFlags) *cobra.Command {
 				minConfPtr = &v
 			}
 
-			qs, err := qf.build()
-			if err != nil {
-				return err
-			}
-
 			cfg, err := loadConfig(flags)
 			if err != nil {
 				return err
 			}
-			if len(qf.Span) > 0 {
+			var reg *pack.Registry
+			if strings.TrimSpace(packRef) != "" {
+				reg, err = pack.LoadDirs(cfg.EffectivePackDirs(), true)
+				if err != nil {
+					return err
+				}
+			}
+			p, qs, hasSpans, err := resolveCLIPack(reg, packRef, qf)
+			if err != nil {
+				return err
+			}
+			if hasSpans {
 				cfg.EnableSpans = true
+			}
+			effModel := flags.Model
+			if p != nil {
+				qs = p.WireQuestions()
+				if effModel == "" && p.Model != "" {
+					effModel = p.Model
+				}
+				if minConfPtr == nil && p.MinConfidence != nil {
+					v := *p.MinConfidence
+					minConfPtr = &v
+				}
 			}
 
 			effectiveMinConf := cfg.MinConfidence
-			if target, terr := cfg.ResolveTarget(flags.Model, false); terr == nil {
+			if target, terr := cfg.ResolveTarget(effModel, false); terr == nil {
 				effectiveMinConf = target.MinConfidence
 			}
 			if minConfPtr != nil {
@@ -77,10 +96,10 @@ func newLintCmd(flags *PersistentFlags) *cobra.Command {
 					return err
 				}
 				defer func() { _ = svc.Close() }()
-				if len(qf.Span) > 0 {
+				if hasSpans {
 					svc.Cfg.EnableSpans = true
 				}
-				semFindings, err := lint.LintSemantic(cmd.Context(), svc, qs, flags.Model, minConfPtr, escOpt)
+				semFindings, err := lint.LintSemantic(cmd.Context(), svc, qs, effModel, minConfPtr, escOpt)
 				if err != nil {
 					return err
 				}
@@ -106,6 +125,7 @@ func newLintCmd(flags *PersistentFlags) *cobra.Command {
 		},
 	}
 
+	cmd.Flags().StringVar(&packRef, "pack", "", "Named decision pack or path to .toml/.json pack file")
 	addQuestionFlags(cmd, &qf)
 	addEscalateFlags(cmd, &ef)
 	f := cmd.Flags()

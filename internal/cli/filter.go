@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/roundhouse-is/what-if/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/pack"
 	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
@@ -21,6 +22,7 @@ type filterOpts struct {
 	mode         string
 	inputFormat  string
 	field        string
+	pack         *pack.Pack
 	contextVal   any
 	hasContext   bool
 	minConf      *float64
@@ -47,6 +49,7 @@ type filterResult struct {
 	outcome   decide.FilterOutcome
 	conf      float64
 	uncertain bool
+	pack      *pack.Outcome
 	answers   *wire.OrderedMap[decide.EnrichedAnswer]
 	err       error
 }
@@ -55,10 +58,12 @@ type annotatedLine struct {
 	Item       any                                     `json:"item"`
 	Confidence float64                                 `json:"confidence"`
 	Uncertain  bool                                    `json:"uncertain,omitempty"`
+	Pack       *pack.Outcome                           `json:"pack,omitempty"`
 	Answers    *wire.OrderedMap[decide.EnrichedAnswer] `json:"answers"`
 }
 
 func newFilterCmd(flags *PersistentFlags) *cobra.Command {
+	var packRef string
 	var qf questionFlags
 	var ef escalateFlags
 	var mode string
@@ -78,7 +83,7 @@ func newFilterCmd(flags *PersistentFlags) *cobra.Command {
 		Short: "Stream and filter stdin lines or JSONL records by calibrated predicates",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			opts, qs, svc, err := buildFilterConfig(cmd, flags, &qf, &ef, mode, inputFormat, field, contextSpec, minConf, invertMatch, onUncertain, annotate, keepOrder, parallel, maxLineBytes)
+			opts, qs, svc, err := buildFilterConfig(cmd, flags, packRef, &qf, &ef, mode, inputFormat, field, contextSpec, minConf, invertMatch, onUncertain, annotate, keepOrder, parallel, maxLineBytes)
 			if err != nil {
 				return &ExitError{Code: 2, Err: err}
 			}
@@ -95,6 +100,7 @@ func newFilterCmd(flags *PersistentFlags) *cobra.Command {
 	}
 
 	f := cmd.Flags()
+	f.StringVar(&packRef, "pack", "", "Named decision pack or path to .toml/.json pack file")
 	addQuestionFlags(cmd, &qf)
 	addEscalateFlags(cmd, &ef)
 	f.StringVar(&mode, "mode", "all", "Kleene predicate mode over noul questions: all or any")
@@ -114,6 +120,7 @@ func newFilterCmd(flags *PersistentFlags) *cobra.Command {
 func buildFilterConfig(
 	cmd *cobra.Command,
 	flags *PersistentFlags,
+	packRef string,
 	qf *questionFlags,
 	ef *escalateFlags,
 	mode, inputFormat, field, contextSpec string,
@@ -159,18 +166,27 @@ func buildFilterConfig(
 			_ = svc.Close()
 		}
 	}()
-	qs, err := qf.build()
+	p, qs, hasSpans, err := resolveCLIPack(svc.Packs, packRef, *qf)
 	if err != nil {
 		return filterOpts{}, nil, nil, err
 	}
-	if len(qf.Span) > 0 {
+	if svc.Cfg.LockPacks && p == nil {
+		return filterOpts{}, nil, nil, errors.New("pack is required because lock_packs is enabled; ad-hoc questions are disabled")
+	}
+	if hasSpans {
 		svc.Cfg.EnableSpans = true
 	}
-	if err := decide.ValidateQuestions(svc.Cfg, qs); err != nil {
+	effectiveQs := qs
+	if p != nil {
+		effectiveQs = p.WireQuestions()
+	}
+	if err := decide.ValidateQuestions(svc.Cfg, effectiveQs); err != nil {
 		return filterOpts{}, nil, nil, err
 	}
-	if decide.CountNoulQuestions(qs) == 0 {
-		return filterOpts{}, nil, nil, errors.New("filter requires at least one noul question")
+	if p == nil || strings.TrimSpace(p.PassIf) == "" {
+		if decide.CountNoulQuestions(effectiveQs) == 0 {
+			return filterOpts{}, nil, nil, errors.New("filter requires at least one noul question")
+		}
 	}
 	escOpt, err := ef.resolve()
 	if err != nil {
@@ -200,6 +216,7 @@ func buildFilterConfig(
 		mode:         mode,
 		inputFormat:  inputFormat,
 		field:        strings.TrimSpace(field),
+		pack:         p,
 		contextVal:   ctxVal,
 		hasContext:   hasCtx,
 		minConf:      minConfPtr,
@@ -301,6 +318,7 @@ func runFilterStream(
 				single, _, err := svc.Decide(runCtx, decide.DecideRequest{
 					State:         stateVal,
 					HasState:      true,
+					PackSpec:      opts.pack,
 					Questions:     qs,
 					Model:         svc.Cfg.ModelOverride,
 					MinConfidence: opts.minConf,
@@ -314,15 +332,44 @@ func runFilterStream(
 				if err != nil {
 					res.err = err
 				} else {
-					res.outcome, res.conf = decide.EvaluateFilterItem(qs, single.Answers, opts.mode)
+					res.pack = single.Pack
 					res.answers = single.Answers
-					if opts.invertMatch {
-						switch res.outcome {
-						case decide.FilterMatch:
-							res.outcome = decide.FilterDrop
-						case decide.FilterDrop:
+					effQs := qs
+					if opts.pack != nil {
+						effQs = opts.pack.WireQuestions()
+					}
+					if opts.pack != nil && strings.TrimSpace(opts.pack.PassIf) != "" {
+						verdict := ""
+						if single.Pack != nil {
+							verdict = single.Pack.Verdict
+						}
+						switch verdict {
+						case "pass":
 							res.outcome = decide.FilterMatch
-							res.conf = dropConfidence(qs, single.Answers, opts.mode)
+						case "uncertain":
+							res.outcome = decide.FilterUncertain
+						default:
+							res.outcome = decide.FilterDrop
+						}
+						res.conf = packFilterConfidence(single.Answers)
+						if opts.invertMatch {
+							switch res.outcome {
+							case decide.FilterMatch:
+								res.outcome = decide.FilterDrop
+							case decide.FilterDrop:
+								res.outcome = decide.FilterMatch
+							}
+						}
+					} else {
+						res.outcome, res.conf = decide.EvaluateFilterItem(effQs, single.Answers, opts.mode)
+						if opts.invertMatch {
+							switch res.outcome {
+							case decide.FilterMatch:
+								res.outcome = decide.FilterDrop
+							case decide.FilterDrop:
+								res.outcome = decide.FilterMatch
+								res.conf = dropConfidence(effQs, single.Answers, opts.mode)
+							}
 						}
 					}
 					res.uncertain = res.outcome == decide.FilterUncertain
@@ -490,6 +537,7 @@ func writeFilterRecord(w io.Writer, r filterResult, annotate bool) error {
 		Item:       r.origItem,
 		Confidence: r.conf,
 		Uncertain:  r.uncertain,
+		Pack:       r.pack,
 		Answers:    r.answers,
 	})
 	if err != nil {
@@ -497,6 +545,28 @@ func writeFilterRecord(w io.Writer, r filterResult, annotate bool) error {
 	}
 	_, err = fmt.Fprintln(w, string(b))
 	return err
+}
+
+func packFilterConfidence(answers *wire.OrderedMap[decide.EnrichedAnswer]) float64 {
+	if answers == nil {
+		return 0
+	}
+	var count int
+	var minConf float64
+	for _, entry := range answers.Entries {
+		a := entry.Value
+		if a.Skipped || a.Refused || a.Confidence == nil {
+			continue
+		}
+		if count == 0 || *a.Confidence < minConf {
+			minConf = *a.Confidence
+		}
+		count++
+	}
+	if count == 0 {
+		return 0
+	}
+	return math.Round(minConf*1e6) / 1e6
 }
 
 func dropConfidence(qs *wire.OrderedMap[wire.Question], answers *wire.OrderedMap[decide.EnrichedAnswer], mode string) float64 {
