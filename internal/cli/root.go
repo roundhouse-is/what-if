@@ -92,6 +92,7 @@ func newRootWithFlags() (*cobra.Command, *PersistentFlags) {
 		newRerankCmd(flags),
 		newModelsCmd(flags),
 		newDoctorCmd(flags),
+		newInitCmd(flags),
 		newVersionCmd(),
 	)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -44,12 +45,7 @@ func newDoctorCmd(flags *PersistentFlags) *cobra.Command {
 					return err
 				}
 			} else {
-				tw := newTabWriter(cmd.OutOrStdout())
-				_, _ = fmt.Fprintln(tw, "CHECK\tSTATUS\tDETAIL")
-				for _, c := range report.Checks {
-					_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", c.Name, c.Status, c.Detail)
-				}
-				_ = tw.Flush()
+				renderDoctorReport(cmd.OutOrStdout(), report)
 			}
 			if !report.OK {
 				return &ExitError{Code: 1, Err: errors.New("doctor checks reported failures")}
@@ -60,6 +56,15 @@ func newDoctorCmd(flags *PersistentFlags) *cobra.Command {
 
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Emit JSON output")
 	return cmd
+}
+
+func renderDoctorReport(w io.Writer, report DoctorReport) {
+	tw := newTabWriter(w)
+	_, _ = fmt.Fprintln(tw, "CHECK\tSTATUS\tDETAIL")
+	for _, c := range report.Checks {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", c.Name, c.Status, c.Detail)
+	}
+	_ = tw.Flush()
 }
 
 func runDoctor(ctx context.Context, flags *PersistentFlags) DoctorReport {
