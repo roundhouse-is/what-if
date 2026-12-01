@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 404" width="640" height="404" role="img" aria-labelledby="t d">
+  <title id="t">From a question to a gate</title>
+  <desc id="d">Four steps. 1, Save: a pack in your repo, .what-if/packs/*.toml. 2, Check: lint the wording with what-if lint --strict. 3, Measure: calibration on your own cases with what-if eval. 4, Gate: before each tool call; pass runs, uncertain asks a person, fail is blocked.</desc>
+  <style>
+    .panel { fill: #FFFFFF; stroke: #D6D3D1; stroke-width: 1; }
+    .us { fill: #EEF3F8; stroke: #0F5FA8; }
+    .k { font: 500 14px "IBM Plex Mono", ui-monospace, Menlo, monospace; fill: #716A65; }
+    .us-k { fill: #0B4F8C; }
+    .h { font: 600 26px "IBM Plex Sans", system-ui, sans-serif; fill: #1C1917; letter-spacing: -0.01em; }
+    .p { font: 400 17px "IBM Plex Sans", system-ui, sans-serif; fill: #57534E; }
+    .c { font: 400 15px "IBM Plex Mono", ui-monospace, Menlo, monospace; fill: #44403C; }
+    .rule { stroke: #E7E5E4; stroke-width: 1; }
+    .ok { fill: #15803D; } .warn { fill: #A16207; } .crit { fill: #B91C1C; }
+    .o { font: 500 16px "IBM Plex Sans", system-ui, sans-serif; }
+    .arrow { fill: none; stroke: #A8A29E; stroke-width: 1.5; }
+    .head { fill: #A8A29E; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #16161A; stroke: #3A3A40; }
+      .us { fill: #172230; stroke: #6CB0EC; }
+      .k { fill: #8E8E96; }
+      .us-k { fill: #93C5F2; }
+      .h { fill: #F4F4F5; }
+      .p { fill: #A1A1AA; }
+      .c { fill: #E4E4E7; }
+      .rule { stroke: #2A2A2F; }
+      .ok { fill: #4ADE80; } .warn { fill: #FFD800; } .crit { fill: #F87171; }
+      .arrow { stroke: #71717A; } .head { fill: #71717A; }
+    }
+  </style>
+
+  <!-- 1 Save -->
+  <rect class="panel" x="0.5" y="0.5" width="295" height="183" rx="4"/>
+  <text class="k" x="22" y="34">1 · Save</text>
+  <text class="h" x="22" y="72">A pack in your repo</text>
+  <text class="p" x="22" y="102">Questions, floors, a pass rule</text>
+  <line class="rule" x1="22" y1="134" x2="274" y2="134"/>
+  <text class="c" x="22" y="162">.what-if/packs/*.toml</text>
+
+  <path class="arrow" d="M302 92 H334"/><path class="head" d="M338 92 l-7 -4.5 v9 z"/>
+
+  <!-- 2 Check -->
+  <rect class="panel" x="344.5" y="0.5" width="295" height="183" rx="4"/>
+  <text class="k" x="366" y="34">2 · Check</text>
+  <text class="h" x="366" y="72">Lint the wording</text>
+  <text class="p" x="366" y="102">Offline, fits in pre-commit</text>
+  <line class="rule" x1="366" y1="134" x2="618" y2="134"/>
+  <text class="c" x="366" y="162">what-if lint --strict</text>
+
+  <path class="arrow" d="M492 190 V202 H148 V212"/><path class="head" d="M148 216 l-4.5 -7 h9 z"/>
+
+  <!-- 3 Measure -->
+  <rect class="panel" x="0.5" y="220.5" width="295" height="183" rx="4"/>
+  <text class="k" x="22" y="254">3 · Measure</text>
+  <text class="h" x="22" y="292">Score your cases</text>
+  <text class="p" x="22" y="322">Calibration and a floor to use</text>
+  <line class="rule" x1="22" y1="354" x2="274" y2="354"/>
+  <text class="c" x="22" y="382">what-if eval</text>
+
+  <path class="arrow" d="M302 312 H334"/><path class="head" d="M338 312 l-7 -4.5 v9 z"/>
+
+  <!-- 4 Gate -->
+  <rect class="panel us" x="344.5" y="220.5" width="295" height="183" rx="4"/>
+  <text class="k us-k" x="366" y="254">4 · Gate</text>
+  <text class="h" x="366" y="292">Before each tool call</text>
+  <circle class="ok" cx="372" cy="326" r="5"/>
+  <text class="o ok" x="386" y="332">Pass: it runs</text>
+  <path class="warn" d="M367 362 l5 -10 l5 10 z"/>
+  <text class="o warn" x="386" y="362">Uncertain: a person confirms</text>
+  <rect class="crit" x="367" y="382" width="10" height="10"/>
+  <text class="o crit" x="386" y="392">Fail or no endpoint: blocked</text>
+</svg>

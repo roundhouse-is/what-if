@@ -1,5 +1,6 @@
 # December 2026
 
+* **Change**: [Show hooks and filter on the landing page](01-show-hooks-and-filter-on-site.md) - Three-tab uses flow (in the loop, before tool calls, in your shell), smaller features folded into existing sections, and a question-to-gate path on the integrations page.
 * **Feature**: [Adopt progressive disclosure for the bundled Agent Skill](01-progressive-disclosure-skill.md) - Tightened `skills/what-if/SKILL.md` for runtime MCP guidance, added on-demand `references/packs-and-quorums.md` and `references/cli-workflows.md`, and updated MCP skill tests and docs.
 * **Documentation**: [Add usage examples and captured CLI/MCP demo outputs](01-add-usage-examples-and-demos.md) - Added end-to-end walkthroughs and sanitized demo outputs for CLI, Decision Packs, quorums, calibration, `what-if init`, and observability.
 * **Feature**: [Add opt-in quorum consensus, what-if init, and hook/CI recipes](01-add-quorum-and-onboarding.md) - Added `[quorums.<name>]` multi-model consensus (`quorum:<name>`, normalized JSD, `require_calibrated`), secret-free `what-if init` host/config generators, fail-closed `pre-tool-use`/`pre-commit`/`github-actions` recipes, and `docs/usage/integrations.md`.

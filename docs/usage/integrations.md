@@ -10,6 +10,19 @@ tags: [guide, init, hooks, ci, quorum]
 
 `what-if init` generates secret-free MCP client configs, starter `config.toml` files, and automation templates without reading or emitting live credentials.
 
+## From a question to a gate
+
+A gate you can trust takes four steps. Save the questions once, check their wording, measure them on your own cases, then run them before each tool call.
+
+<img src="assets/question-to-gate.svg" alt="Four steps from a question to a gate. 1, Save: a pack in your repo. 2, Check: lint the wording. 3, Measure: calibration on your own cases. 4, Gate: before each tool call, where pass runs, uncertain asks a person, and fail or an unreachable endpoint blocks." width="640" height="404">
+
+| Step | What you do |
+|---|---|
+| 1. Save | Put the questions, confidence floors and a pass rule in one reviewed file, `.what-if/packs/<name>.toml`. Agents call it by name over MCP. |
+| 2. Check | Run `what-if lint --strict`. It flags leading or negative framing, missing "other" options, and checks that belong in code. It works offline, so it fits in `pre-commit`. See [Instant `pre-commit` pack linting](#instant-pre-commit-pack-linting). |
+| 3. Measure | Run `what-if eval` on a labelled set. It reports calibration and the confidence floor that meets your accuracy target, and `--max-ece` fails CI when calibration drifts. Recorded answers replay offline. See [Deterministic CI calibration gates](#deterministic-ci-calibration-gates). |
+| 4. Gate | Run `what-if init --recipe pre-tool-use`. The hook runs the pack before each tool call: on pass the call runs, on uncertain a person confirms, and on fail or an unreachable endpoint it is blocked. See [Fail-closed `PreToolUse` agent safety gate](#fail-closed-pretooluse-agent-safety-gate). |
+
 ## Wire an MCP host cleanly
 
 Generate host snippets to `stdout` first, referencing environment variables (`WHAT_IF_API_KEY`, `WHAT_IF_SERVER_TOKEN`) rather than secret values:

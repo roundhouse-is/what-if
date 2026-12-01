@@ -303,3 +303,23 @@ code { font-family: var(--mono); font-size: 0.92em; }
   .uses tr { display: grid; gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .uses th, .uses td { width: auto !important; padding: 0; border: 0; white-space: normal !important; }
 }
+
+/* Blocked: a square, the crit colour and a word. */
+.st-crit { color: var(--crit); }
+.st-crit::before { background: var(--crit); }
+
+/* Option C: the uses flow as three tabs. Panels share one grid cell, so the height holds. */
+.flowx-tabbed .fig-tabs { border-bottom: 1px solid var(--line); }
+.flowx-panel { display: flex; flex-direction: column; }
+.flowx-panel .flowx-steps { flex: 1; }
+.flowx-panel .fig-cap { margin-top: auto; }
+.flowx-sm { padding: 10px 16px; }
+.flowx-crit { border-color: var(--crit); }
+.uses-foot { margin-top: 24px; }
+@media (max-width: 560px) {
+  .flowx-tabbed .fig-tabs button { padding: 10px 8px; }
+  .flowx-tabbed .fig-tabs .n { font-size: 12px; }
+}
+
+/* Two notes in a row keep a small gap. */
+.split-text .small + .small { margin-top: 8px; }

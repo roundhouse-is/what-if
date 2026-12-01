@@ -146,7 +146,7 @@
             <div class="p is-pick"><span>ship</span><span class="p-bar" aria-hidden="true"><i class="w58"></i></span><span class="p-v">0.58</span></div>
             <div class="p"><span>pause</span><span class="p-bar" aria-hidden="true"><i class="w42"></i></span><span class="p-v">0.42</span></div>
           </div>
-          <p class="ans-foot"><span>picks hold=pause, promote=ship</span><span>flipped true</span><span>min_margin 0.16</span><span>min_confidence 0.70</span></p>
+          <p class="ans-foot"><span>base pause</span><span>flips_vs_base promote</span><span>ship +0.46 vs base</span><span>min_margin 0.16</span></p>
         </div>
       </div>
 
@@ -156,9 +156,9 @@
 <pre tabindex="0" aria-label="rerank request"><code>{
   <span class="c-k">"query"</span>: <span class="c-s">"Which runbook covers a failed payout?"</span>,
   <span class="c-k">"documents"</span>: [
-    <span class="c-s">"Onboarding checklist for new merchants"</span>,
-    <span class="c-s">"Payout retries and failure codes"</span>,
-    <span class="c-s">"Refunds: partial and full"</span>
+    { <span class="c-k">"title"</span>: <span class="c-s">"Merchant onboarding"</span>, <span class="c-k">"area"</span>: <span class="c-s">"sales"</span> },
+    { <span class="c-k">"title"</span>: <span class="c-s">"Payout retries"</span>, <span class="c-k">"area"</span>: <span class="c-s">"payouts"</span> },
+    { <span class="c-k">"title"</span>: <span class="c-s">"Refunds"</span>, <span class="c-k">"area"</span>: <span class="c-s">"payouts"</span> }
   ],
   <span class="c-k">"top_n"</span>: 3
 }</code></pre>
@@ -171,7 +171,7 @@
             <div class="p"><span>#2 doc 2</span><span class="p-bar" aria-hidden="true"><i class="w41"></i></span><span class="p-v">0.41</span></div>
             <div class="p"><span>#3 doc 0</span><span class="p-bar" aria-hidden="true"><i class="w6"></i></span><span class="p-v">0.06</span></div>
           </div>
-          <p class="ans-foot"><span>POST /v1/rerank</span><span>falls back to noul checks on 404, 405 or 501</span></p>
+          <p class="ans-foot"><span>text or JSON objects</span><span>POST /v1/rerank</span><span>falls back to noul checks on 404, 405 or 501</span></p>
         </div>
       </div>
     </div>
@@ -183,31 +183,54 @@
   <h2 id="h-uses">Where it sits in your agent's work.</h2>
   <p class="sub">Your agent works as usual. When it reaches a yes or no, a pick or a ranking, it calls what-if instead of guessing, then acts or asks you.</p>
 
-  <figure class="flowx" aria-labelledby="flowx-cap">
-    <ol class="flowx-steps">
-      <li class="flowx-step"><span class="flowx-k">1 · Your agent</span><span class="flowx-t">Reviews PR #412</span><span class="flowx-d">In any MCP client, with the what-if tools and skill loaded</span></li>
-      <li class="flowx-step"><span class="flowx-k">2 · Reaches a fork</span><span class="flowx-t">"Safe to merge?"</span><span class="flowx-d">Passes the diff and <code>artifacts/trace.png</code> by path</span></li>
-      <li class="flowx-step flowx-us"><span class="flowx-k">3 · what-if</span><span class="flowx-t"><code>decide</code>, one pass</span><span class="flowx-d">Checks the path, encodes the image, asks your model, adds a confidence</span></li>
-      <li class="flowx-out">
-        <div class="flowx-step"><span class="flowx-k"><span class="st st-ok">Confident</span></span><span class="flowx-t">It merges</span><span class="flowx-d mono">safe_to_merge 0.94</span></div>
-        <div class="flowx-step flowx-warn"><span class="flowx-k"><span class="st st-warn">Uncertain</span></span><span class="flowx-t">It asks you</span><span class="flowx-d mono">0.58, odds attached</span></div>
-      </li>
-    </ol>
-    <figcaption id="flowx-cap" class="fig-cap">The image never enters the agent's context. Example values.</figcaption>
+  <figure class="flowx flowx-tabbed" data-tabs aria-label="Three places what-if sits in your work">
+    <div class="fig-tabs" role="tablist" aria-label="Where it sits">
+      <button type="button" role="tab" id="t-loop" aria-controls="p-loop" aria-selected="true"><span class="n">In the loop</span><span class="d">An MCP tool call</span></button>
+      <button type="button" role="tab" id="t-gate" aria-controls="p-gate" aria-selected="false" tabindex="-1"><span class="n">Before tool calls</span><span class="d">A hook runs a pack</span></button>
+      <button type="button" role="tab" id="t-pipe" aria-controls="p-pipe" aria-selected="false" tabindex="-1"><span class="n">In your shell</span><span class="d">Like grep, for meaning</span></button>
+    </div>
+    <div class="fig-stack">
+      <div class="fig-panel flowx-panel" role="tabpanel" id="p-loop" aria-labelledby="t-loop">
+        <ol class="flowx-steps">
+          <li class="flowx-step"><span class="flowx-k">1 · Your agent</span><span class="flowx-t">Reviews PR #412</span><span class="flowx-d">In any MCP client, with the what-if tools and skill loaded</span></li>
+          <li class="flowx-step"><span class="flowx-k">2 · Reaches a fork</span><span class="flowx-t">"Safe to merge?"</span><span class="flowx-d">Passes the diff and <code>artifacts/trace.png</code> by path</span></li>
+          <li class="flowx-step flowx-us"><span class="flowx-k">3 · what-if</span><span class="flowx-t"><code>decide</code>, one pass</span><span class="flowx-d">Checks the path, encodes the image, asks your model, adds a confidence</span></li>
+          <li class="flowx-out">
+            <div class="flowx-step"><span class="flowx-k"><span class="st st-ok">Confident</span></span><span class="flowx-t">It merges</span><span class="flowx-d mono">safe_to_merge 0.94</span></div>
+            <div class="flowx-step flowx-warn"><span class="flowx-k"><span class="st st-warn">Uncertain</span></span><span class="flowx-t">It asks you</span><span class="flowx-d mono">0.58, odds attached</span></div>
+          </li>
+        </ol>
+        <p class="fig-cap">The image never enters the agent's context. Example values.</p>
+      </div>
+      <div class="fig-panel flowx-panel" role="tabpanel" id="p-gate" aria-labelledby="t-gate">
+        <ol class="flowx-steps">
+          <li class="flowx-step"><span class="flowx-k">1 · Your agent</span><span class="flowx-t">Wants to run a command</span><span class="flowx-d mono">psql -c "DROP TABLE users"</span></li>
+          <li class="flowx-step"><span class="flowx-k">2 · Its hook</span><span class="flowx-t">Stops the call first</span><span class="flowx-d">Sends the tool call to <code>what-if ask --pack</code></span></li>
+          <li class="flowx-step flowx-us"><span class="flowx-k">3 · what-if</span><span class="flowx-t"><code>tool-call-safety</code> pack</span><span class="flowx-d">Your reviewed questions, floors and pass rule, from a file in your repo</span></li>
+          <li class="flowx-out">
+            <div class="flowx-step flowx-sm"><span class="flowx-k"><span class="st st-ok">Pass</span></span><span class="flowx-t">It runs</span></div>
+            <div class="flowx-step flowx-sm flowx-warn"><span class="flowx-k"><span class="st st-warn">Uncertain</span></span><span class="flowx-t">It asks you</span></div>
+            <div class="flowx-step flowx-sm flowx-crit"><span class="flowx-k"><span class="st st-crit">Fail</span></span><span class="flowx-t">It is blocked</span></div>
+          </li>
+        </ol>
+        <p class="fig-cap"><code>what-if init --recipe pre-tool-use</code> writes the hook. If the endpoint is down, it blocks. Example values.</p>
+      </div>
+      <div class="fig-panel flowx-panel" role="tabpanel" id="p-pipe" aria-labelledby="t-pipe">
+        <ol class="flowx-steps">
+          <li class="flowx-step"><span class="flowx-k">1 · Your shell</span><span class="flowx-t">2,000 commit lines</span><span class="flowx-d mono">git log --oneline -2000</span></li>
+          <li class="flowx-step"><span class="flowx-k">2 · A pipe</span><span class="flowx-t"><code>what-if filter</code></span><span class="flowx-d mono">--noul "breaking=Breaks the API?"</span></li>
+          <li class="flowx-step flowx-us"><span class="flowx-k">3 · what-if</span><span class="flowx-t">Asks about every line</span><span class="flowx-d">In parallel, in bounded memory, keeping the input order</span></li>
+          <li class="flowx-out">
+            <div class="flowx-step"><span class="flowx-k"><span class="st st-ok">Confident</span></span><span class="flowx-t">Matches to stdout</span><span class="flowx-d mono">e4f5a6b feat!: drop v1 keys</span></div>
+            <div class="flowx-step flowx-warn"><span class="flowx-k"><span class="st st-warn">Uncertain</span></span><span class="flowx-t">To stderr, for you</span><span class="flowx-d mono">--on-uncertain stderr</span></div>
+          </li>
+        </ol>
+        <p class="fig-cap">Exit 0 when something matched, 1 when nothing did, 2 on an error, as with <code>grep</code>. Example values.</p>
+      </div>
+    </div>
   </figure>
 
-  <table class="uses">
-    <caption class="vh">Moments in an agent's work where what-if helps</caption>
-    <thead><tr><th scope="col">Your agent is</th><th scope="col">It calls</th><th scope="col">Then</th></tr></thead>
-    <tbody>
-      <tr><th scope="row">About to merge a change, with a diff and a screenshot</th><td><code>decide</code> with a path</td><td>Merges, or asks you</td></tr>
-      <tr><th scope="row">Working through 50 new messages</th><td><code>decide</code>, one batch</td><td>Routes each to a team; the unsure ones come to you</td></tr>
-      <tr><th scope="row">About to read docs to answer a question</th><td><code>rerank</code></td><td>Reads only the best three, so it spends fewer tokens</td></tr>
-      <tr><th scope="row">Choosing between two rollout plans</th><td><code>what_if</code></td><td>Goes ahead if no answer flips; flags it if one does</td></tr>
-      <tr><th scope="row">Checking a call recording or a PDF</th><td><code>decide</code> with a path</td><td>Acts on the answer without the file in its context</td></tr>
-    </tbody>
-  </table>
-  <p class="code-foot muted">The bundled skill teaches the agent to ask closed questions and to stop when an answer is uncertain. Decisions about people, money and contracts stay with a person.</p>
+  <p class="code-foot uses-foot muted">The bundled skill teaches the agent to ask closed questions and to stop when an answer is uncertain. Decisions about people, money and contracts stay with a person.</p>
 </section>
 
 <section id="why" class="band wrap" aria-labelledby="h-why">
@@ -220,6 +243,7 @@
         <div><dt>You get</dt><dd>Prose, or JSON to parse and check</dd></div>
         <div><dt>When unsure</dt><dd>It picks an answer anyway</dd></div>
         <div><dt>Cost</dt><dd>Tokens generated for every answer</dd></div>
+        <div><dt>Checking it</dt><dd>Spot checks by hand</dd></div>
       </dl>
     </div>
     <div>
@@ -227,7 +251,8 @@
       <dl class="rows">
         <div><dt>You get</dt><dd>A probability for each allowed answer, and a confidence score</dd></div>
         <div><dt>When unsure</dt><dd><code>uncertain: true</code> below your floor, with the raw odds kept</dd></div>
-        <div><dt>Cost</dt><dd>One pass, no tokens generated, up to 400 questions per call</dd></div>
+        <div><dt>Cost</dt><dd>One pass, no tokens generated, up to 400 questions per call. Only unsure answers retry on a bigger tier, if you allow it</dd></div>
+        <div><dt>Checking it</dt><dd><code>what-if eval</code> scores your labelled cases and suggests a <code>min_confidence</code></dd></div>
       </dl>
     </div>
   </div>
@@ -238,12 +263,12 @@
   <h2 id="h-tools">Four tools, one question format.</h2>
   <p class="sub">All four take the same typed questions: <code>noul</code> (yes or no), <code>choice</code>, <code>score</code>, and <code>span</code> when enabled.</p>
   <ol class="list">
-    <li><span class="n">01</span><h3>decide</h3><p>Up to 400 questions about one state or a batch of records, with optional images, audio, video or PDFs.</p></li>
-    <li><span class="n">02</span><h3>what_if</h3><p>2 to 16 variants of a state against the same questions, in parallel. Returns a ranking and flags any choice that flips.</p></li>
-    <li><span class="n">03</span><h3>rerank</h3><p>Up to 256 documents in order of fit. Falls back to yes-or-no checks when the endpoint has no <code>/v1/rerank</code>.</p></li>
-    <li><span class="n">04</span><h3>list_deciders</h3><p>The fast, accurate and omni tiers you set, and the decision models the endpoint offers.</p></li>
+    <li><span class="n">01</span><h3>decide</h3><p>Up to 400 questions about one state or a batch of records, with optional images, audio, video or PDFs. Can return only the records that match.</p></li>
+    <li><span class="n">02</span><h3>what_if</h3><p>2 to 16 variants of a state against the same questions, in parallel. Shows how far each answer moves from the current state and which ones flip.</p></li>
+    <li><span class="n">03</span><h3>rerank</h3><p>Up to 256 documents, as text or JSON objects, in order of fit. Falls back to yes-or-no checks when the endpoint has no <code>/v1/rerank</code>.</p></li>
+    <li><span class="n">04</span><h3>list_deciders</h3><p>The tiers and model quorums you set, and the decision models the endpoint offers.</p></li>
   </ol>
-  <p class="aside"><span><strong>The Agent Skill ships inside the binary.</strong> Clients with Skills over MCP load it from the server, so there is nothing to install.</span> <a href="/docs/reference/mcp-tools.html#bundled-skill-skills-over-mcp">How it is served</a></p>
+  <p class="aside"><span><strong>Reviewed questions live in your repo.</strong> Save them as a pack: questions, floors and a pass rule in one TOML file. Agents call it by name, and <code>what-if lint</code> checks the wording offline. The Agent Skill ships inside the binary.</span> <a href="/docs/usage/integrations.html">Packs and hooks</a></p>
 </section>
 
 <section id="flow" class="band wrap" aria-labelledby="h-flow">
@@ -251,7 +276,7 @@
   <p class="sub">Agents pass file paths, never base64. what-if reads each file inside the folders you allow and encodes it only as the request leaves, so media never reaches the prompt or the logs.</p>
   <ol class="stack-diagram" aria-label="Where what-if sits">
     <li class="layer"><span class="layer-k">Your caller</span><span class="layer-v">An agent over MCP, or a script using the CLI</span></li>
-    <li class="layer layer-us"><span class="layer-k">what-if</span><span class="layer-v">Checks paths and file types, converts audio, picks a tier, adds confidence and the uncertain flag</span></li>
+    <li class="layer layer-us"><span class="layer-k">what-if</span><span class="layer-v">Checks paths and file types, converts audio, picks a tier, retries unsure answers on a bigger one, adds confidence and the uncertain flag</span></li>
     <li class="layer"><span class="layer-k">Your endpoint</span><span class="layer-v mono">/v1/systemone · /v1/decisions · /v1/rerank</span></li>
   </ol>
   <dl class="media" aria-label="Accepted media">
@@ -271,12 +296,15 @@
     <div class="code-tabs" role="tablist" aria-label="Setup">
       <button type="button" role="tab" id="t-mcp" aria-controls="p-mcp" aria-selected="true">MCP client</button>
       <button type="button" role="tab" id="t-cli" aria-controls="p-cli" aria-selected="false" tabindex="-1">CLI</button>
+      <button type="button" role="tab" id="t-hook" aria-controls="p-hook" aria-selected="false" tabindex="-1">Agent hook</button>
       <button type="button" role="tab" id="t-ctr" aria-controls="p-ctr" aria-selected="false" tabindex="-1">Container</button>
       <button type="button" role="tab" id="t-cfg" aria-controls="p-cfg" aria-selected="false" tabindex="-1">config.toml</button>
     </div>
     <div class="code-panel" role="tabpanel" id="p-mcp" aria-labelledby="t-mcp">
 <div class="install"><code><span class="c-p" aria-hidden="true">$ </span>go install github.com/roundhouse-is/what-if/cmd/what-if@latest</code><button type="button" class="copy" data-copy="go install github.com/roundhouse-is/what-if/cmd/what-if@latest">Copy</button></div>
-<pre tabindex="0" aria-label="MCP client configuration"><code>{
+<pre tabindex="0" aria-label="MCP client configuration"><code><span class="c-p" aria-hidden="true">$ </span>what-if init --client claude-code --write
+<span class="c-c"># adds this to the client config and keeps a .bak</span>
+{
   <span class="c-k">"mcpServers"</span>: {
     <span class="c-k">"what-if"</span>: {
       <span class="c-k">"command"</span>: <span class="c-s">"what-if"</span>,
@@ -302,6 +330,22 @@
 
 <span class="c-c"># exit 0: every answer confident</span>
 <span class="c-c"># exit 2: at least one answer uncertain</span></code></pre>
+    </div>
+    <div class="code-panel" role="tabpanel" id="p-hook" aria-labelledby="t-hook">
+<div class="install"><code><span class="c-p" aria-hidden="true">$ </span>what-if init --recipe pre-tool-use --write</code><button type="button" class="copy" data-copy="what-if init --recipe pre-tool-use --write">Copy</button></div>
+<pre tabindex="0" aria-label="Decision pack for the hook"><code><span class="c-c"># .what-if/packs/tool-call-safety.toml</span>
+schema_version = <span class="c-s">"1"</span>
+name           = <span class="c-s">"tool-call-safety"</span>
+version        = <span class="c-s">"1.0.0"</span>
+model          = <span class="c-s">"accurate"</span>
+pass_if        = <span class="c-s">"!destructive &amp;&amp; !destructive.uncertain"</span>
+
+<span class="c-k">[questions.destructive]</span>
+type           = <span class="c-s">"noul"</span>
+min_confidence = 0.80
+instructions   = <span class="c-s">"Does this tool call delete, drop or reset state?"</span>
+
+<span class="c-c"># the hook exits 0: run it, 2: ask you, 1: block it</span></code></pre>
     </div>
     <div class="code-panel" role="tabpanel" id="p-ctr" aria-labelledby="t-ctr">
 <div class="install"><code><span class="c-p" aria-hidden="true">$ </span>podman pull ghcr.io/roundhouse-is/what-if:latest</code><button type="button" class="copy" data-copy="podman pull ghcr.io/roundhouse-is/what-if:latest">Copy</button></div>
@@ -344,6 +388,7 @@ min_confidence = 0.70</code></pre>
     <h2 id="h-fit">Works with the endpoint you have.</h2>
     <p class="sub">Each needs a base URL, a key and a model. No custom request headers.</p>
     <p class="small muted">In HTTP mode, require a server token or <a href="/docs/reference/configuration.html#http-auth-composition">OAuth 2.1</a>, and let each caller bring their own upstream key.</p>
+    <p class="small muted">It serves Prometheus metrics at <code>/_/metrics</code>, can send OTLP traces, and can keep an audit log that stores hashes, not your text.</p>
     <p class="small muted">what-if runs no model itself, accepts no inline base64, and does not replace your rules, regexes or sandboxes.</p>
   </div>
   <dl class="plat">
