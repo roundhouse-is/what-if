@@ -27,6 +27,8 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_MIN_CONFIDENCE` | `0.0` | Default abstention threshold (`[0, 1]`) |
 | `WHAT_IF_ALLOW_MODELS` | empty | Comma-separated allowlist for raw model overrides |
 | `WHAT_IF_LOCK_TIERS` | `false` | Restrict tool schemas and calls to configured tiers only |
+| `WHAT_IF_PACK_DIRS` | OS config `packs`, `./.what-if/packs` | OS path-list of `.toml`/`.json` Decision Pack directories (`none` or `[]` disables) |
+| `WHAT_IF_LOCK_PACKS` | `false` | Restrict `decide` and `what_if` schemas and calls to loaded Decision Packs only |
 | `WHAT_IF_ENABLE_SPANS` | `false` | Enable `span` / `roundhouse.span` question support |
 | `WHAT_IF_MEDIA_ROOTS` | `$PWD` | OS path-list allowlist (`:` on Unix, `;` on Windows) for local media files; set to `none` (or TOML `[]`) to disable local paths |
 | `WHAT_IF_MEDIA_MODALITIES` | `image,audio,video,file` | Comma-separated subset of `image,audio,video,file`, `all`, or `none` (text-only) |
@@ -70,6 +72,13 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_CACHE_DIR` | user cache dir | Override local disk cache directory (defaults to `<UserCacheDir>/what-if/cache`) |
 | `WHAT_IF_CACHE_TTL` | `24h` | Entry expiration TTL for local disk wire cache (`> 0`) |
 | `WHAT_IF_CACHE_MAX_BYTES` | `268435456` | Maximum disk cache budget in bytes (`256 MiB`) before oldest eviction |
+| `WHAT_IF_METRICS_ENABLED` | `false` | Enable Prometheus `GET /_/metrics` endpoint in `what-if serve` |
+| `WHAT_IF_METRICS_PUBLIC` | `false` | Allow unauthenticated `GET /_/metrics` scrapes even when HTTP auth is enabled |
+| `WHAT_IF_OTLP_ENDPOINT` | empty | Optional OTLP/HTTP JSON collector base URL (`http://` or `https://`; appends `/v1/traces`) |
+| `WHAT_IF_PROPAGATE_TRACEPARENT` | `false` | Emit W3C `Traceparent` headers on outbound upstream HTTP calls |
+| `WHAT_IF_AUDIT_PATH` | empty | Opt-in append-only NDJSON audit ledger path (`0600` file or `"stderr"`) |
+| `WHAT_IF_AUDIT_MAX_BYTES` | `104857600` | Maximum audit ledger bytes (`100 MiB`) before rotating to `<path>.1` |
+| `WHAT_IF_AUDIT_INCLUDE_TEXT` | `false` | Retain raw `state`, `query`, `documents`, and `spans[].text` in audit entries |
 | `WHAT_IF_TIMEOUT` | `60s` | Per-request upstream HTTP timeout |
 
 ## Example `config.toml`
@@ -79,6 +88,8 @@ base_url = "http://127.0.0.1:7700"
 api_key_env = "RH_KEY"
 wire = "auto"
 lock_tiers = false
+lock_packs = false
+# pack_dirs = ["./.what-if/packs"]
 media_roots = ["."]
 # media_roots = [] # or ["none"] to disable local filesystem media paths on remote HTTP servers
 media_modalities = ["image", "audio", "video", "file"]
@@ -129,9 +140,22 @@ enabled = false
 # dir = "/var/cache/what-if"
 ttl = "24h"
 max_bytes = 268435456
+
+[telemetry]
+metrics_enabled = false
+metrics_public = false
+# otlp_endpoint = "http://127.0.0.1:4318"
+propagate_traceparent = false
+
+[audit]
+# path = "/var/log/what-if/decision-audit.jsonl" # or "stderr"
+max_bytes = 104857600
+include_text = false
 ```
 
 Each `[tiers.<name>]` section may override `base_url`, `api_key`, `api_key_env`, `api_key_file`, `wire`, `min_confidence`, `escalate_to`, and `escalate_min_margin` independently for heterogeneous backends. Cycles and self-references in `escalate_to` are rejected on load.
+
+When `telemetry.metrics_enabled = true`, `GET /_/metrics` shares the same inbound auth middleware as `/_/mcp` unless `telemetry.metrics_public = true`.
 
 ## HTTP auth composition
 

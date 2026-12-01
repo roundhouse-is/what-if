@@ -27,17 +27,19 @@ tags: [reference, cli, flags]
 |---|---|---|
 | `what-if mcp` | Run MCP server over `stdio` | Zero stdout logging; logs go to `stderr` |
 | `what-if serve` | Run Streamable HTTP MCP server at `/_/mcp` | `--listen` (default `127.0.0.1:8790`) |
-| `what-if ask` | Evaluate one state and optional media files | `--state` (`@file` or `-`), `--media`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--min-confidence`, `--escalate`, `--no-escalate`, `--fail-uncertain`, `--json` |
-| `what-if compare` | Compare 2 to 16 counterfactual scenarios | `--base-state`, `--include-baseline`, `--no-baseline`, `--scenario name=@file`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--min-confidence`, `--escalate`, `--no-escalate`, `--fail-uncertain`, `--json` |
-| `what-if filter` | Stream and filter `stdin` lines or JSONL records via Kleene `noul` predicates | `--mode` (`all`/`any`), `--input-format` (`auto`/`lines`/`jsonl`), `--field`, `--context`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--min-confidence`, `--escalate`, `--no-escalate`, `--invert-match` (`-v`), `--on-uncertain` (`drop`/`keep`/`stderr`/`fail`), `--annotate`, `--keep-order`, `--parallel`, `--max-line-bytes` |
-| `what-if eval` | Evaluate empirical calibration (ECE, ACE, Brier, log loss, AURC) and confidence cutoffs over a JSONL dataset | `--dataset` (file or `-`), `--noul`, `--choice`, `--score`, `--questions-file`, `--thresholds`, `--bins`, `--target-accuracy`, `--min-confidence`, `--escalate`, `--no-escalate`, `--max-ece`, `--max-brier`, `--min-coverage`, `--parallel`, `--json` |
-| `what-if lint` | Validate question schemas offline (`Q001`-`Q008`) and optionally via model semantic checks (`S001`-`S003`) | `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--semantic`, `--min-confidence`, `--escalate`, `--no-escalate`, `--strict`, `--json` |
+| `what-if ask` | Evaluate one state and optional media files | `--state` (`@file` or `-`), `--media`, `--pack`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--min-confidence`, `--escalate`, `--no-escalate`, `--fail-uncertain`, `--fail-verdict`, `--json` |
+| `what-if compare` | Compare 2 to 16 counterfactual scenarios | `--base-state`, `--include-baseline`, `--no-baseline`, `--scenario name=@file`, `--pack`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--min-confidence`, `--escalate`, `--no-escalate`, `--fail-uncertain`, `--fail-verdict`, `--json` |
+| `what-if filter` | Stream and filter `stdin` lines or JSONL records via Kleene `noul` or pack predicates | `--mode` (`all`/`any`), `--input-format` (`auto`/`lines`/`jsonl`), `--field`, `--context`, `--pack`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--min-confidence`, `--escalate`, `--no-escalate`, `--invert-match` (`-v`), `--on-uncertain` (`drop`/`keep`/`stderr`/`fail`), `--annotate`, `--keep-order`, `--parallel`, `--max-line-bytes` |
+| `what-if eval` | Evaluate empirical calibration (ECE, ACE, Brier, log loss, AURC) and confidence cutoffs over a JSONL dataset | `--dataset` (file or `-`), `--pack`, `--noul`, `--choice`, `--score`, `--questions-file`, `--thresholds`, `--bins`, `--target-accuracy`, `--min-confidence`, `--escalate`, `--no-escalate`, `--max-ece`, `--max-brier`, `--min-coverage`, `--parallel`, `--json` |
+| `what-if lint` | Validate question schemas and decision packs offline (`Q001`-`Q008`) and optionally via model checks (`S001`-`S003`) | `--pack`, `--noul`, `--choice`, `--score`, `--span`, `--questions-file`, `--semantic`, `--min-confidence`, `--escalate`, `--no-escalate`, `--strict`, `--json` |
 | `what-if rerank` | Rank documents against a query | `--query`, `--doc`, `--docs-file`, `--top-n`, `--return-documents`, `--json` |
-| `what-if models` | Show configured tiers and live upstream models | `--no-upstream`, `--json` |
+| `what-if models` | Show configured tiers, loaded decision packs, and live upstream models | `--no-upstream`, `--json` |
 | `what-if doctor` | Validate config, media roots, `ffmpeg`, and upstream connectivity | `--json` |
 | `what-if version` | Print build version, commit, and timestamp | None |
 
-`ask` and `compare` exit with status `2` when `--fail-uncertain` is set and any returned answer has `uncertain: true`. When `--span` is provided on `ask` with a text `--state`, table output appends Unicode rune-offset span highlights (`NO_COLOR` and non-TTY safe).
+`--pack <name-or-path>` loads a Decision Pack from `pack_dirs` or an explicit `.toml`/`.json` path and is mutually exclusive with `--noul`, `--choice`, `--score`, `--span`, and `--questions-file`.
+
+`ask` and `compare` exit `2` when `--fail-uncertain` is set and any answer has `uncertain: true`. When `--fail-verdict` is set with a pack defining `pass_if`, `ask` and `compare` exit `1` on `"fail"` verdict and `2` on `"uncertain"` verdict. When `--span` (or a pack `span` question) is used on `ask` with a text `--state`, table output appends Unicode rune-offset span highlights (`NO_COLOR` and non-TTY safe).
 
 `filter` matches `grep` exit conventions: `0` when one or more items emit to `stdout`, `1` when zero items match cleanly, and `2` on input/upstream errors or when `--on-uncertain=fail` encounters an uncertain verdict.
 

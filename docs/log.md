@@ -4,6 +4,7 @@ Changes to this documentation bundle: pages added, deprecated, or restructured. 
 
 ## 2026-12-01
 
+* **Feature**: [December 2026](logs/2026-12/01-add-packs-telemetry-and-audit.md) - Added TOML/JSON Decision Packs with Kleene `when`/`pass_if` evaluation and 2-stage batch funnels, Prometheus `/_/metrics`, async OTLP/HTTP JSON tracing, and opt-in `0600` NDJSON decision audit logging.
 * **Feature**: [December 2026](logs/2026-12/01-add-vcr-cache-eval-and-lint.md) - Added wire-layer VCR record/replay, `os.OpenRoot` local cache, `what-if eval` empirical calibration evaluator, and `what-if lint` question design linter.
 
 ## 2026-11-29

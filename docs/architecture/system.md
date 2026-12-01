@@ -14,12 +14,15 @@ tags: [architecture, wires, mcp, media]
 |---|---|
 | `internal/config` | Precedence loader (defaults, TOML, env, flags), unified tier/model resolver, secret redaction |
 | `internal/auth` | OAuth 2.1 Resource Server verifier (RFC 8414/OIDC discovery, asymmetric JWKS/JWT, RFC 7662 introspection, RFC 9728 metadata) |
+| `internal/pack` | `os.OpenRoot` TOML/JSON Decision Pack loader, Kleene 3-valued `when`/`pass_if` compiler and evaluator |
 | `internal/media` | Root-contained file resolution, magic-byte sniffer, bounded `ffmpeg` PCM WAV audio transcoder |
-| `internal/wire` | HTTP client with 429/529 retry backoff, 16 MiB cap, wire adapters (System One, OpenAI Decisions, OpenRouter, Liquid, Rerank, Models), VCR cassettes, and `os.OpenRoot` local cache |
-| `internal/decide` | Pre-flight validation, bounded parallel `items` and `what_if` fan-out, JSON merge patches, `top2_margin`, and `min_confidence` abstention |
+| `internal/wire` | HTTP client with 429/529 retry backoff, 16 MiB cap, wire adapters, observer hooks, VCR cassettes, and `os.OpenRoot` local cache |
+| `internal/telemetry` | Bounded-cardinality Prometheus `/_/metrics` registry, W3C `Traceparent` helpers, async OTLP/HTTP JSON exporter |
+| `internal/audit` | Opt-in `0600` append-only NDJSON decision ledger with `.1` rotation and privacy-preserving SHA-256 redaction |
+| `internal/decide` | Pre-flight validation, pack masking and 2-stage batch funnels, `items` / `what_if` fan-out, JSON merge patches, `top2_margin`, and `min_confidence` abstention |
 | `internal/eval` | Streaming golden-set calibration evaluator computing Brier score, log loss, ECE/ACE, AURC, and selective accuracy cutoffs |
 | `internal/lint` | Zero-network question design linter (`Q001`-`Q008`) plus opt-in sensor-backed checks (`S001`-`S003`) |
-| `internal/mcpserver` | `stdio` and Streamable HTTP (`/_/mcp`) MCP server, Skills over MCP (`io.modelcontextprotocol/skills`), embedded instructions, and dynamic locked-tier schemas |
+| `internal/mcpserver` | `stdio` and Streamable HTTP (`/_/mcp`, `/_/metrics`) server, Skills over MCP, `pack://<name>` resources, embedded instructions, and dynamic locked schemas |
 | `internal/cli` | Cobra commands (`mcp`, `serve`, `ask`, `compare`, `filter`, `eval`, `lint`, `rerank`, `models`, `doctor`, `version`) |
 | `skills` | Embedded `what-if` Agent Skill (`skill://what-if/SKILL.md`) compiled into the binary via Go `embed.FS` |
 
@@ -66,3 +69,11 @@ When `what-if serve` runs over HTTP, inbound authentication and outbound caller 
 1. **Static bearer (`server_token`):** Constant-time bearer comparison for headless automation and reverse-proxy deployments.
 2. **OAuth 2.1 Resource Server (`[auth]`):** Publishes RFC 9728 metadata at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/_/mcp`, verifies asymmetric JWS tokens (`RS*`, `PS*`, `ES*`, `EdDSA`) via JWKS (rejecting `alg:none` and `HS*`), introspects opaque tokens via RFC 7662 without falling back from invalid JWS signatures, and binds Streamable HTTP sessions to `TokenInfo.UserID`. Static `server_token` remains accepted alongside OAuth when both are configured.
 3. **Caller key pass-through (`auth.passthrough`):** Reads the caller's upstream key from `req.Extra.Header` inside MCP tool handlers (`X-Upstream-API-Key` when combined with static or OAuth inbound auth, `Authorization: Bearer` when standalone) and forwards it only to requests targeting the default `base_url`, never to cross-origin tier backends, while scrubbing passed-through secrets from returned errors.
+
+## Decision packs and conditional funnels
+
+`internal/pack` loads validated TOML and JSON packs using `os.OpenRoot`, compiles `when` and `pass_if` predicates against Kleene 3-valued logic (treating refused, uncertain, and skipped answers as `Unknown`), rejects dependency cycles, forward references, and invalid stage ordering at load time, and computes content digests over canonical JSON. During single-state and counterfactual calls, all questions evaluate in one wire call while `when` masks inapplicable follow-ups cleanly (`skipped: true`, `uncertain: false`) before escalation and verdict evaluation. Batch `items` runs defining `stage = 2` questions evaluate stage-1 triage first and execute stage-2 questions (with optional `stage2_model`) only on items whose stage-2 predicates hold `True`.
+
+## Observability and audit ledger
+
+`internal/telemetry` exports bounded-cardinality Prometheus counters and histograms (`whatif_requests_total`, `whatif_answers_total`, `whatif_confidence`, `whatif_top2_margin`, `whatif_upstream_duration_seconds`, `whatif_upstream_retries_total`, `whatif_cache_events_total`, `whatif_otlp_spans_dropped_total`) via `GET /_/metrics`, parses incoming W3C `Traceparent` headers on `/_/mcp`, propagates `Traceparent` upstream when `telemetry.propagate_traceparent = true`, and batches spans asynchronously (1024-span queue) over OTLP/HTTP JSON to `<otlp_endpoint>/v1/traces` without recording raw payloads or credentials. When `audit.path` is configured, `internal/audit` writes append-only NDJSON entries (`0600` files with `.1` rotation or `"stderr"`) capturing caller identity, trace ID, SHA-256 input/media digests, sanitized answers, token usage, and redacted errors, omitting `state`, `query`, `documents`, and `spans[].text` by default unless `audit.include_text = true`.

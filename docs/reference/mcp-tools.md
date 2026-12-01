@@ -17,7 +17,8 @@ Use after search or retrieval to filter or tag candidate items against criteria,
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `state` | `string \| object \| array \| null` | Conditional | Evaluation subject, or shared context (`{"item": record, "context": state}`) when `items` is provided; required unless `items` or `media` is non-empty |
-| `questions` | `map<id, Question>` | Yes | Keys are local labels; 1 to 400 questions |
+| `pack` | `string` | Conditional | Named Decision Pack from `pack_dirs` (cannot combine with `questions`). Optional when packs are loaded, required (and `questions` disabled) when `lock_packs = true` |
+| `questions` | `map<id, Question>` | Conditional | Keys are local labels; 1 to 400 questions. Required unless `pack` is supplied; omitted when `lock_packs = true` |
 | `media` | `array<string \| {path, kind?}>` | No | Omitted from `decide`/`what_if` schemas on text-only servers (`media_modalities = []` or all transports disabled). Advertises only active transports (local `media_roots` unless `[]`/`none`, `media://<id>` when `enable_media_upload = true`, allowlisted `https://` when `allow_remote_media = true`), restricts `kind` enum to configured `media_modalities`, and notes 16 kHz mono `.wav` when `ffmpeg` is absent |
 | `items` | `map<id, any>` | No | Batch records (strings or structured JSON objects, up to `max_items`); sent as `{"item": record, "context": state?}` |
 | `filter` | `"all" \| "any"` | No | Optional batch filter when `items` and at least one `noul` question are provided. Evaluates Kleene 3-valued logic over `noul` questions and returns compact `matched` items (with `confidence` and all question `answers`, including `choice`/`score` tags), `uncertain_ids`, and `dropped_count` instead of `results` |
@@ -45,7 +46,8 @@ Evaluate 2 to 16 named counterfactual scenarios against one shared `questions` r
 | `base_state` | `any` | No | Shared baseline state |
 | `include_baseline` | `boolean` | No | Evaluate `base_state` as a baseline anchor for signed deltas and sensitivity ranking (defaults to `true` when `base_state` and any scenario `patch` are set) |
 | `scenarios` | `map<id, Scenario>` | Yes | 2 to 16 entries; each `{state?, patch?, media?, model?}` |
-| `questions` | `map<id, Question>` | Yes | Shared question rubric |
+| `pack` | `string` | Conditional | Named Decision Pack from `pack_dirs` (mutually exclusive with `questions`; required when `lock_packs = true`) |
+| `questions` | `map<id, Question>` | Conditional | Shared question rubric when `pack` is omitted |
 | `model` | `string` | No | Default model or tier for scenarios that omit `model` |
 | `min_confidence` | `number` | No | Call-level abstention floor |
 | `escalate` | `boolean` | No | Override tier cascading across scenario evaluations |
@@ -72,7 +74,12 @@ Upstream HTTP `429` and `529` responses are retried internally with backoff (`Ma
 
 ## `list_deciders`
 
-List configured semantic tiers (`fast`, `accurate`, `omni`), the server's `media` capability summary (`enabled`, `modalities`, `transports`, `ffmpeg_available`), and, unless `lock_tiers = true`, live decision models from `GET /v1/models` (filtering by `caps.decision` or `capabilities` when Roundhouse metadata is present, with fallback to `/typesafe/v1/models` and `/v1/systemone/models`).
+List configured semantic tiers (`fast`, `accurate`, `omni`), loaded Decision Pack summaries (`packs`, plus `lock_packs` flag), the server's `media` capability summary (`enabled`, `modalities`, `transports`, `ffmpeg_available`), and, unless `lock_tiers = true`, live decision models from `GET /v1/models` (filtering by `caps.decision` or `capabilities` when Roundhouse metadata is present, with fallback to `/typesafe/v1/models` and `/v1/systemone/models`).
+
+## Decision packs and HTTP observability
+
+- **Decision Pack resources (`pack://<name>`):** Each validated `.toml` or `.json` pack loaded from `pack_dirs` is registered as a read-only `application/json` MCP resource at `pack://<name>` via `resources/list` and `resources/read`, returning canonical deterministic JSON (including `sha256`, question rubrics, `when` conditions, `stage` / `stage2_model`, and `pass_if`). Evaluating with a pack adds `pack` (`name`, `version`, `sha256`, `verdict`: `"pass"`, `"fail"`, or `"uncertain"`) and marks gated follow-up answers with `skipped: true`, `skipped_reason`, and `uncertain: false`. In `items` batch mode, packs defining `stage = 2` run stage-1 triage first and evaluate stage-2 questions only for passing items.
+- **Metrics and trace context on `what-if serve`:** When `telemetry.metrics_enabled = true`, `GET /_/metrics` exposes bounded-cardinality Prometheus metrics (`whatif_requests_total`, `whatif_answers_total`, `whatif_confidence`, `whatif_top2_margin`, `whatif_upstream_duration_seconds`, `whatif_upstream_retries_total`, `whatif_cache_events_total`, `whatif_otlp_spans_dropped_total`) under `/_/mcp` auth middleware unless `telemetry.metrics_public = true`. Valid W3C `Traceparent` headers on `/_/mcp` propagate trace context into OTLP spans and opt-in outbound requests without custom request headers.
 
 ## Bundled skill (Skills over MCP)
 
