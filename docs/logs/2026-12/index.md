@@ -1,5 +1,6 @@
 # December 2026
 
+* **Feature**: [Adopt progressive disclosure for the bundled Agent Skill](01-progressive-disclosure-skill.md) - Tightened `skills/what-if/SKILL.md` for runtime MCP guidance, added on-demand `references/packs-and-quorums.md` and `references/cli-workflows.md`, and updated MCP skill tests and docs.
 * **Documentation**: [Add usage examples and captured CLI/MCP demo outputs](01-add-usage-examples-and-demos.md) - Added end-to-end walkthroughs and sanitized demo outputs for CLI, Decision Packs, quorums, calibration, `what-if init`, and observability.
 * **Feature**: [Add opt-in quorum consensus, what-if init, and hook/CI recipes](01-add-quorum-and-onboarding.md) - Added `[quorums.<name>]` multi-model consensus (`quorum:<name>`, normalized JSD, `require_calibrated`), secret-free `what-if init` host/config generators, fail-closed `pre-tool-use`/`pre-commit`/`github-actions` recipes, and `docs/usage/integrations.md`.
 * **Feature**: [Add Decision Packs, telemetry metrics/traces, and audit ledger](01-add-packs-telemetry-and-audit.md) - Added TOML/JSON Decision Packs (`pack://<name>`, `lock_packs`, Kleene `when`/`pass_if`, 2-stage batch funnels), Prometheus `/_/metrics` with OTLP/HTTP JSON tracing (`telemetry.*`), and opt-in `0600` NDJSON decision audit ledger (`audit.*`).

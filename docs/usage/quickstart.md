@@ -60,6 +60,7 @@ WHAT_IF_AUTH_PASSTHROUGH=true \
 `what-if` embeds its Agent Skill directly inside the binary and serves it via the `io.modelcontextprotocol/skills` MCP extension (`directoryRead: true`) and standard MCP resources:
 
 - Canonical skill URI: `skill://what-if/SKILL.md` (`text/markdown`)
+- Progressive disclosure references (fetched on demand): `skill://what-if/references/packs-and-quorums.md` and `skill://what-if/references/cli-workflows.md`
 - Discovery methods: `skills/list`, `skills/get`, `resources/list`, `resources/read`, and `resources/directory/read` (`skill://what-if`)
 
 Clients with Skills over MCP support load guidance directly from the connected server with zero local file installation.

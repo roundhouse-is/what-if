@@ -1,6 +1,6 @@
 ---
 name: what-if
-description: Use after search or retrieval to filter, tag, or rerank results, before acting to gate decisions, or to inspect media and counterfactual variants via calibrated decision models.
+description: Use after search or retrieval to filter, tag, or rerank results, before acting to gate decisions, to inspect media and counterfactual variants, or to author, lint, and calibrate what-if decision packs and CLI workflows.
 ---
 
 # what-if Agent Skill
@@ -19,32 +19,39 @@ Use `what-if` after search or retrieval to filter, tag, or rank many candidates,
 
 ## Core rules
 
-1. **Reuse Decision Packs when available:** Check `list_deciders` or read `pack://<name>` resources (`resources/list` / `resources/read`); pass `pack: "<name>"` to `decide` or `what_if` instead of repeating ad-hoc rubrics (mutually exclusive with `questions`).
-2. **Batch independent checks and filter compactly:** Pack related checks into one `questions` map (up to 400 per request) and pass multiple records in `decide`'s `items` map (strings or structured JSON objects, with optional shared context in `state`) instead of looping sequential calls. Set `filter: "all"` or `"any"` with `noul` predicates to receive only compact `matched` items, `uncertain_ids`, and `dropped_count` while keeping `choice`/`score` tags in the same call.
-3. **Keep evidence blinded and pick the narrowest type:** Put raw observed facts in `state`/`items` without caller hypotheses or conclusions, and keep arithmetic, regexes, and date comparisons in code (for example, filter dates deterministically in code or pass raw timestamps plus an ISO reference date in `state`).
+1. **Reuse Decision Packs:** Check `list_deciders` or read `pack://<name>` (`resources/list` / `resources/read`); pass `pack: "<name>"` to `decide` or `what_if` instead of ad-hoc `questions`. Packs return `pack.verdict` (`"pass"` | `"fail"` | `"uncertain"` -- fail closed on `"fail"`, confirm on `"uncertain"`), mark `when`-gated answers `skipped: true` with `skipped_reason` and `uncertain: false` (never treat as false/failed), and run `stage = 2` funnels automatically on `items`.
+2. **Batch and filter compactly:** Combine up to 400 checks per `questions` map and batch records via `items` (plus optional shared `state`). Set `filter: "all" | "any"` with `noul` predicates to return compact `matched` items, `uncertain_ids`, and `dropped_count` alongside `choice`/`score` tags.
+3. **Keep evidence blinded and narrow:** Pass raw facts in `state`/`items` without hypotheses; run math, regexes, and date comparisons in code (or pass timestamps + ISO reference date).
    - `noul`: crisp binary assertion (`true` / `false` probability in `[0, 1]`).
-   - `choice`: mutually exclusive classification (2..255 options in `criteria`; include an `other` or `unknown` escape option).
-   - `score`: ordered severity or quality scale (2..10 labels in ascending order).
-4. **Pass media out-of-band:** Use only the media reference types advertised by the server's `media` schema (`image`, `audio`, `video`, or `file`): workspace-scoped paths inside `media_roots`, `media://<id>` handles from `POST /_/media` (clean up with `DELETE /_/media/{id}`), or allowlisted `https://` URLs. Never inline raw base64 blobs, and never guess local filesystem paths that were not explicitly provided. Audio files are normalized to 16 kHz mono WAV when `ffmpeg` is available.
-5. **Omit `model` by default:** Automatic routing picks `fast` for text/image inputs and switches to `omni` when audio or video is attached. Call `list_deciders` to inspect configured tiers, configured `quorum:<name>` ensembles, or live model capabilities; pass `escalate: true` (when configured) to retry only uncertain non-refused questions on `accurate`, specify `model: "accurate"` for deep single-model reviews, or specify `model: "quorum:<name>"` for high-stakes consensus gates (do not combine `escalate: true` with a quorum or pass a quorum to `rerank`).
-6. **Handle `uncertain: true` and `uncertain_ids` by stakes:** When confidence falls below `min_confidence` (or `top2_margin < 0.15` on `choice`), do not silently guess.
-   - **During search, retrieval, or snippet triage:** Snippets are partial evidence; fetch the full document/source to confirm, or re-run with `model: "accurate"`.
-   - **On high-stakes or irreversible action gates:** Escalate to the user or surface the ambiguity explicitly.
-7. **Compare variants with `what_if`:** Pass `base_state` plus 2..16 named `scenarios` (`patch` to RFC 7396 merge over `base_state`, or `state` to replace it) to detect baseline `deltas_vs_base`, choice flips (`flipped: true` / `flips_vs_base`), and normalized `sensitivity` rankings in one bounded-parallel pass.
-8. **Keep rerank responses compact:** Use `rerank` with `documents` (strings or structured JSON objects), `top_n`, and default `return_documents: false` so candidate texts stay out of agent context (falls back to chunked System One `noul` checks automatically when `/v1/rerank` is unavailable).
+   - `choice`: mutually exclusive classes (2..255 `criteria`; include `other` or `unknown`).
+   - `score`: ordered scale (2..10 ascending labels).
+   - `span` (`enable_spans` active): extractive text spans (`criteria: map<label, desc|null>`); not valid in `filter`.
+4. **Pass media out-of-band:** Use only media types advertised in the `media` schema (`image`, `audio`, `video`, `file`): `media_roots` paths, `media://<id>` handles (`POST /_/media`; clean up via `DELETE /_/media/{id}`), or allowlisted `https://` URLs. Never inline base64 or guess unprovided local paths. Audio normalizes to 16 kHz mono WAV when `ffmpeg` is available.
+5. **Omit `model` by default:** Auto-routing picks `fast` for text/image and `omni` for audio/video. Inspect tiers/quorums via `list_deciders`: pass `escalate: true` (when configured) to retry uncertain non-refused answers on `accurate`, `model: "accurate"` for deep single-model checks, or `model: "quorum:<name>"` for consensus gates (never combine `escalate: true` with a quorum or pass a quorum to `rerank`). Quorum answers add `disagreement` (base-2 JSD in `[0, 1]`), `agreement_ratio`, and `meta.quorum_votes` (plus `quorum_partial_failure` / `quorum_uncalibrated_member` warnings). On `uncertain: true` from member splits or `max_jsd` breaches, do not re-run the same quorum or cherry-pick a vote; fail closed and surface the split.
+6. **Handle `uncertain: true` and `uncertain_ids` by stakes:** When confidence is below `min_confidence` (or `top2_margin < 0.15` on `choice`), do not guess:
+   - **Search / snippet triage:** Fetch the full document/source to confirm, or retry with `model: "accurate"`.
+   - **High-stakes / irreversible gates:** Escalate to the user or surface the ambiguity explicitly.
+7. **Compare variants with `what_if`:** Pass `base_state` + 2..16 `scenarios` (`patch` RFC 7396 merge or full `state`) to get `deltas_vs_base`, `flipped` / `flips_vs_base`, and `sensitivity` rankings in one pass (`include_baseline` defaults `true` with `base_state` + `patch`; set explicitly otherwise).
+8. **Keep rerank compact:** Pass `documents` (strings or objects), `top_n`, and default `return_documents: false` (falls back to chunked `noul` checks automatically if `/v1/rerank` is absent).
 
 ## Upstream errors and rate limits (no retry spirals)
 
-- **Do not retry upstream `429`, `529`, `5xx`, or timeout errors:** `what-if` already retries transient `429`/`529` responses internally (and marks exhausted retries with `do not retry`). Retrying from the agent amplifies load without fixing capacity.
-- **Advisory text triage or rerank (candidates already in context):** Proceed from your own reading of the retrieved text and explicitly tell the user that `what-if` was unavailable.
-- **Action, safety, or policy gates:** Fail closed; stop and report the upstream error to the user rather than self-approving.
-- **Unread out-of-band media (`audio`, `video`, binary files):** Never guess media contents on error; fall back to an explicit transcript/OCR tool or report that the media check failed.
-- **Caller validation errors:** If `what-if` rejects malformed arguments (for example stringified JSON or an invalid question `type`), fix the call at most once; never loop on the same invalid payload.
+- **Do not retry `429`, `529`, `5xx`, or timeouts:** `what-if` already retries transient `429`/`529` responses (marking exhaustion with `do not retry`).
+- **Advisory text triage or rerank (candidates already in context):** Proceed from your own reading and tell the user `what-if` was unavailable.
+- **Action, safety, or policy gates:** Fail closed; stop and report the error rather than self-approving.
+- **Unread out-of-band media:** Never guess contents on error; use an explicit transcript/OCR tool or report failure.
+- **Validation errors:** Fix malformed arguments at most once; never loop on invalid payloads.
 
 ## Missing modalities and degraded environments
 
-- **Unsupported modality:** If `decide` fails with a capability error for `image`, `audio`, `video`, or `file` (or no `omni` tier is available in `list_deciders`), switch to a capable model/tier, extract text upstream (OCR/transcript) into `state`, or report the gap rather than retrying the same attachment.
-- **No `ffmpeg` (such as the `scratch` container):** Non-WAV audio cannot be transcoded; supply 16 kHz mono 16-bit PCM `.wav` directly.
-- **Locked tiers:** When `lock_tiers` is active, pass only configured tier names returned by `list_deciders` (never raw model IDs).
-- **Locked packs:** When `lock_packs` is active, pass `pack` from loaded packs returned by `list_deciders` (`ad-hoc` `questions` are disabled).
-- **Text-only deployments:** When neither `POST /_/media`, allowlisted `https://`, nor shared `media_roots` is available, evaluate structured text in `state` instead of fabricating paths.
+- **Unsupported modality:** If `image`/`audio`/`video`/`file` fails or `omni` is absent in `list_deciders`, switch models, extract text upstream into `state`, or report the gap.
+- **No `ffmpeg` (`scratch` container):** Supply 16 kHz mono 16-bit PCM `.wav` directly.
+- **Locked tiers / packs:** When `lock_tiers` or `lock_packs` is active, use only tiers/packs returned by `list_deciders` (raw models or ad-hoc `questions` are rejected).
+- **Text-only deployments:** When all media transports are off, evaluate structured text in `state` only.
+
+## On-demand references
+
+Read these companion files (via local path or `resources/read`) only when authoring, calibrating, or setting up CLI workflows:
+
+- `references/packs-and-quorums.md` (`skill://what-if/references/packs-and-quorums.md`) -- Authoring or debugging Decision Packs (`when`/`pass_if`, 2-stage funnels, `Q001`-`Q008`/`S001`-`S003` lint rules) or `[quorums.<name>]` configs.
+- `references/cli-workflows.md` (`skill://what-if/references/cli-workflows.md`) -- Shell pipelines, CI, and setup via CLI (`filter`, `ask`/`compare` exit codes, `lint`, `eval`, `--record`/`--replay`, `init`).

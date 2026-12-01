@@ -4,6 +4,7 @@ Changes to this documentation bundle: pages added, deprecated, or restructured. 
 
 ## 2026-12-01
 
+* **Feature**: [December 2026](logs/2026-12/01-progressive-disclosure-skill.md) - Adopted progressive disclosure for `skills/what-if/` with compact runtime `SKILL.md` and on-demand `references/packs-and-quorums.md` and `references/cli-workflows.md`.
 * **Documentation**: [December 2026](logs/2026-12/01-add-usage-examples-and-demos.md) - Added `docs/usage/examples.md` and captured CLI/MCP/telemetry demo outputs across usage guides.
 * **Feature**: [December 2026](logs/2026-12/01-add-quorum-and-onboarding.md) - Added opt-in `[quorums.<name>]` multi-model consensus (`quorum:<name>`), secret-free `what-if init` host/config generators, fail-closed `pre-tool-use`/`pre-commit`/`github-actions` recipes, and integration documentation.
 * **Feature**: [December 2026](logs/2026-12/01-add-packs-telemetry-and-audit.md) - Added TOML/JSON Decision Packs with Kleene `when`/`pass_if` evaluation and 2-stage batch funnels, Prometheus `/_/metrics`, async OTLP/HTTP JSON tracing, and opt-in `0600` NDJSON decision audit logging.

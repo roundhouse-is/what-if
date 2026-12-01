@@ -83,12 +83,12 @@ List configured semantic tiers (`fast`, `accurate`, `omni`), configured multi-mo
 
 ## Bundled skill (Skills over MCP)
 
-`what-if` implements the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640) with `directoryRead: true`, embedding [the `what-if` Agent Skill](https://github.com/roundhouse-is/what-if/tree/main/skills/what-if/SKILL.md) directly inside the binary:
+`what-if` implements the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640) with `directoryRead: true`, embedding [the `what-if` Agent Skill](https://github.com/roundhouse-is/what-if/tree/main/skills/what-if/SKILL.md) with progressive disclosure directly inside the binary (`SKILL.md` for core MCP runtime rules plus on-demand `references/packs-and-quorums.md` and `references/cli-workflows.md`):
 
 | Method | Request Params | Response / Contract |
 |---|---|---|
-| `skills/list` | `{cursor?}` | Catalog containing `skill://what-if/SKILL.md`, parsed YAML `frontmatter`, `resources[]` with `size` and `"sha256:<hex>"` digest, `ttlMs: 300000`, `cacheScope: "public"` |
+| `skills/list` | `{cursor?}` | Catalog containing `skill://what-if/SKILL.md`, parsed YAML `frontmatter`, `resources[]` covering `SKILL.md` and `references/*.md` with `size` and `"sha256:<hex>"` digest, `ttlMs: 300000`, `cacheScope: "public"` |
 | `skills/get` | `{uri}` | Single `skill` manifest entry matching `uri`, or JSON-RPC `-32602` (`ResourceNotFound`) when absent |
-| `resources/list` | `{cursor?}` | Lists `skill://what-if/SKILL.md` (`mimeType: "text/markdown"`, byte `size`, `description`) |
-| `resources/read` | `{uri}` | Returns embedded Markdown text for `skill://what-if/SKILL.md`, or `-32602` when absent |
-| `resources/directory/read` | `{uri, cursor?}` | Returns direct children under `skill://what-if` (with or without trailing `/`), or `-32602` when absent |
+| `resources/list` | `{cursor?}` | Lists `skill://what-if/SKILL.md`, `skill://what-if/references/cli-workflows.md`, and `skill://what-if/references/packs-and-quorums.md` (`mimeType: "text/markdown"`, byte `size`) |
+| `resources/read` | `{uri}` | Returns embedded Markdown text for `skill://what-if/SKILL.md` or any `skill://what-if/references/*.md`, or `-32602` when absent |
+| `resources/directory/read` | `{uri, cursor?}` | Returns direct children under `skill://what-if` (including `references/` as `inode/directory`) and `skill://what-if/references` (with or without trailing `/`), or `-32602` when absent |

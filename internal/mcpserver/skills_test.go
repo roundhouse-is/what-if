@@ -71,38 +71,61 @@ func TestBundledSkillOverMCP(t *testing.T) {
 		t.Fatalf("expected skill URI hint in server instructions, got %q", initRes.Instructions)
 	}
 
-	// 2. Standard resources/list contains skill://what-if/SKILL.md.
+	// 2. Standard resources/list contains skill://what-if/SKILL.md and reference docs.
 	listRes, err := session.ListResources(ctx, nil)
 	if err != nil {
 		t.Fatalf("ListResources: %v", err)
 	}
-	var found *mcp.Resource
+	resByURI := make(map[string]*mcp.Resource, len(listRes.Resources))
 	for _, r := range listRes.Resources {
-		if r.URI == "skill://what-if/SKILL.md" {
-			found = r
-			break
+		resByURI[r.URI] = r
+	}
+	wantURIs := []string{
+		"skill://what-if/SKILL.md",
+		"skill://what-if/references/cli-workflows.md",
+		"skill://what-if/references/packs-and-quorums.md",
+	}
+	for _, uri := range wantURIs {
+		r, ok := resByURI[uri]
+		if !ok {
+			t.Fatalf("%s missing from resources/list: %+v", uri, listRes.Resources)
+		}
+		if r.MIMEType != "text/markdown" || r.Size <= 0 {
+			t.Fatalf("unexpected skill resource metadata for %s: %+v", uri, r)
 		}
 	}
-	if found == nil {
-		t.Fatalf("skill://what-if/SKILL.md missing from resources/list: %+v", listRes.Resources)
-	}
-	if found.MIMEType != "text/markdown" || found.Size <= 0 {
-		t.Fatalf("unexpected skill resource metadata: %+v", found)
+
+	// 3. Standard resources/read fetches exact embedded Markdown contents and digests.
+	digestByURI := make(map[string]string, len(wantURIs))
+	sizeByURI := make(map[string]int64, len(wantURIs))
+	for _, uri := range wantURIs {
+		readRes, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
+		if err != nil {
+			t.Fatalf("ReadResource(%s): %v", uri, err)
+		}
+		if len(readRes.Contents) != 1 || len(readRes.Contents[0].Text) == 0 {
+			t.Fatalf("unexpected ReadResource(%s) contents: %+v", uri, readRes.Contents)
+		}
+		text := readRes.Contents[0].Text
+		rawBytes := []byte(text)
+		if uri == "skill://what-if/SKILL.md" {
+			if !strings.Contains(text, "# what-if Agent Skill") {
+				t.Fatalf("unexpected SKILL.md heading: %q", text)
+			}
+			lineCount := strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1
+			if lineCount > 70 {
+				t.Fatalf("SKILL.md exceeds compact 70-line budget: got %d lines", lineCount)
+			}
+		}
+		if len(rawBytes) > 8192 {
+			t.Fatalf("%s exceeds compact 8192-byte budget: got %d bytes", uri, len(rawBytes))
+		}
+		sum := sha256.Sum256(rawBytes)
+		digestByURI[uri] = "sha256:" + hex.EncodeToString(sum[:])
+		sizeByURI[uri] = int64(len(rawBytes))
 	}
 
-	// 3. Standard resources/read fetches exact SKILL.md Markdown contents.
-	readRes, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://what-if/SKILL.md"})
-	if err != nil {
-		t.Fatalf("ReadResource: %v", err)
-	}
-	if len(readRes.Contents) != 1 || !strings.Contains(readRes.Contents[0].Text, "# what-if Agent Skill") {
-		t.Fatalf("unexpected ReadResource contents: %+v", readRes.Contents)
-	}
-	rawBytes := []byte(readRes.Contents[0].Text)
-	sum := sha256.Sum256(rawBytes)
-	wantDigest := "sha256:" + hex.EncodeToString(sum[:])
-
-	// 4. skills/list exposes frontmatter and exact sha256 manifest digest matching ReadResource bytes.
+	// 4. skills/list exposes frontmatter and exact sha256 manifest digests matching ReadResource bytes.
 	skillsList, err := mcp.CallCustomMethod[*ListSkillsParams, *ListSkillsResult](ctx, session, "skills/list", &ListSkillsParams{})
 	if err != nil {
 		t.Fatalf("skills/list: %v", err)
@@ -117,8 +140,14 @@ func TestBundledSkillOverMCP(t *testing.T) {
 	if entry.Frontmatter["name"] != "what-if" || entry.Frontmatter["description"] == "" {
 		t.Fatalf("unexpected skill frontmatter: %+v", entry.Frontmatter)
 	}
-	if len(entry.Resources) != 1 || entry.Resources[0].Digest != wantDigest || entry.Resources[0].Size != int64(len(rawBytes)) {
-		t.Fatalf("skill manifest digest/size mismatch: got=%+v wantDigest=%s wantSize=%d", entry.Resources, wantDigest, len(rawBytes))
+	if len(entry.Resources) != len(wantURIs) {
+		t.Fatalf("expected %d skill resources, got %d (%+v)", len(wantURIs), len(entry.Resources), entry.Resources)
+	}
+	for i, res := range entry.Resources {
+		if res.URI != wantURIs[i] || res.Digest != digestByURI[res.URI] || res.Size != sizeByURI[res.URI] {
+			t.Fatalf("skill manifest mismatch at [%d]: got=%+v wantURI=%s wantDigest=%s wantSize=%d",
+				i, res, wantURIs[i], digestByURI[wantURIs[i]], sizeByURI[wantURIs[i]])
+		}
 	}
 
 	// 5. skills/get returns matching entry and rejects unknown skill URIs cleanly.
@@ -128,7 +157,9 @@ func TestBundledSkillOverMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skills/get: %v", err)
 	}
-	if gotSkill.Skill.URI != entry.URI || gotSkill.Skill.Resources[0].Digest != wantDigest {
+	if gotSkill.Skill.URI != entry.URI || !slices.EqualFunc(gotSkill.Skill.Resources, entry.Resources, func(a, b SkillResource) bool {
+		return a.URI == b.URI && a.Digest == b.Digest && a.Size == b.Size
+	}) {
 		t.Fatalf("unexpected skills/get result: %+v", gotSkill)
 	}
 	if _, err := mcp.CallCustomMethod[*GetSkillParams, *GetSkillResult](ctx, session, "skills/get", &GetSkillParams{
@@ -137,7 +168,7 @@ func TestBundledSkillOverMCP(t *testing.T) {
 		t.Fatal("expected error for unknown skill URI")
 	}
 
-	// 6. resources/directory/read lists skill directory children (with or without trailing slash).
+	// 6. resources/directory/read lists skill directory and references children (with or without trailing slash).
 	for _, dirURI := range []string{"skill://what-if", "skill://what-if/"} {
 		dirRes, err := mcp.CallCustomMethod[*ReadDirectoryParams, *ReadDirectoryResult](ctx, session, "resources/directory/read", &ReadDirectoryParams{
 			URI: dirURI,
@@ -145,8 +176,24 @@ func TestBundledSkillOverMCP(t *testing.T) {
 		if err != nil {
 			t.Fatalf("resources/directory/read(%q): %v", dirURI, err)
 		}
-		if len(dirRes.Contents) != 1 || dirRes.Contents[0].URI != "skill://what-if/SKILL.md" {
+		if len(dirRes.Contents) != 2 ||
+			dirRes.Contents[0].URI != "skill://what-if/SKILL.md" ||
+			dirRes.Contents[1].URI != "skill://what-if/references" ||
+			dirRes.Contents[1].MIMEType != "inode/directory" {
 			t.Fatalf("unexpected directory contents for %q: %+v", dirURI, dirRes.Contents)
+		}
+	}
+	for _, refDirURI := range []string{"skill://what-if/references", "skill://what-if/references/"} {
+		refRes, err := mcp.CallCustomMethod[*ReadDirectoryParams, *ReadDirectoryResult](ctx, session, "resources/directory/read", &ReadDirectoryParams{
+			URI: refDirURI,
+		})
+		if err != nil {
+			t.Fatalf("resources/directory/read(%q): %v", refDirURI, err)
+		}
+		if len(refRes.Contents) != 2 ||
+			refRes.Contents[0].URI != "skill://what-if/references/cli-workflows.md" ||
+			refRes.Contents[1].URI != "skill://what-if/references/packs-and-quorums.md" {
+			t.Fatalf("unexpected references contents for %q: %+v", refDirURI, refRes.Contents)
 		}
 	}
 	if _, err := mcp.CallCustomMethod[*ReadDirectoryParams, *ReadDirectoryResult](ctx, session, "resources/directory/read", &ReadDirectoryParams{
@@ -329,6 +376,13 @@ func TestSkillAndInstructionsGuidance(t *testing.T) {
 		"do not retry",
 		"fail closed",
 		"own reading",
+		"pack.verdict",
+		"skipped",
+		"disagreement",
+		"agreement_ratio",
+		"span",
+		"references/packs-and-quorums.md",
+		"references/cli-workflows.md",
 	} {
 		if !strings.Contains(strings.ToLower(skillText), strings.ToLower(want)) {
 			t.Fatalf("SKILL.md missing guidance %q", want)
