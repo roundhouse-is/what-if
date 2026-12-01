@@ -142,6 +142,12 @@ type WhatIfResult struct {
 
 // WhatIf evaluates 2 to 16 scenarios in bounded parallel and builds delta/flip comparisons.
 func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfResult, retErr error) {
+	started := time.Now()
+	resolvedPack := req.PackSpec
+	var mediaCol *auditMediaCollector
+	if s.Audit != nil {
+		ctx, mediaCol = withAuditMediaCollector(ctx)
+	}
 	ctx, endSpan := s.startOpSpan(ctx, "what_if", telemetry.SpanKindServer)
 	defer func() {
 		scCount := 0
@@ -164,7 +170,10 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfR
 		if s.Metrics != nil {
 			s.Metrics.RecordRequest("what_if", tierLabel, retErr)
 		}
-		endSpan(tierLabel, resOut.Model, resolvePackLabel(req.Pack, req.PackSpec), scCount, false, retErr)
+		auditReq := req
+		auditReq.PackSpec = resolvedPack
+		s.recordWhatIfAudit(ctx, auditReq, mediaCol, resOut, retErr, started)
+		endSpan(tierLabel, resOut.Model, resolvePackLabel(req.Pack, resolvedPack), scCount, false, retErr)
 	}()
 
 	if req.MinConfidence != nil && (*req.MinConfidence < 0 || *req.MinConfidence > 1) {
@@ -174,6 +183,7 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfR
 	if err != nil {
 		return WhatIfResult{}, err
 	}
+	resolvedPack = packRun.spec
 	if err := ValidateQuestions(s.Cfg, packRun.questions); err != nil {
 		return WhatIfResult{}, err
 	}
@@ -192,7 +202,6 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfR
 		evalBaseline = true
 	}
 
-	started := time.Now()
 	n := req.Scenarios.Len()
 	results := make([]ScenarioResult, n)
 	errs := make([]error, n)

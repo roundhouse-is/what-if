@@ -60,6 +60,15 @@ func newRootWithFlags() (*cobra.Command, *PersistentFlags) {
 		Short:         "Omni-modal decision MCP server and CLI",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			c := cmd.Context()
+			if c == nil {
+				c = context.Background()
+			}
+			if decide.CallerFromContext(c) == "" {
+				cmd.SetContext(decide.WithCaller(c, "cli"))
+			}
+		},
 	}
 
 	pf := root.PersistentFlags()

@@ -28,6 +28,7 @@ const (
 	DefaultMaxParallel              = 8
 	DefaultTimeout                  = 60 * time.Second
 	DefaultFFmpegTimeout            = 15 * time.Second
+	DefaultAuditMaxBytes            = int64(100 << 20) // 100 MiB
 	DefaultAuthClockSkew            = 30 * time.Second
 	DefaultJWKSCacheTTL             = 15 * time.Minute
 	DefaultIntrospectionCacheTTL    = 30 * time.Second
@@ -89,6 +90,13 @@ type TelemetryConfig struct {
 	MetricsPublic        bool   `toml:"metrics_public"`
 	OTLPEndpoint         string `toml:"otlp_endpoint"`
 	PropagateTraceparent bool   `toml:"propagate_traceparent"`
+}
+
+// AuditConfig configures opt-in append-only NDJSON decision ledger logging.
+type AuditConfig struct {
+	Path        string `toml:"path"`
+	MaxBytes    int64  `toml:"max_bytes"`
+	IncludeText bool   `toml:"include_text"`
 }
 
 // AuthConfig configures optional OAuth 2.1 resource server auth and caller upstream key pass-through.
@@ -171,6 +179,7 @@ type Config struct {
 	Auth                     AuthConfig            `toml:"auth"`
 	Cache                    CacheConfig           `toml:"cache"`
 	Telemetry                TelemetryConfig       `toml:"telemetry"`
+	Audit                    AuditConfig           `toml:"audit"`
 	ModelOverride            string                `toml:"-"`
 	PackDirs                 []string              `toml:"pack_dirs"`
 	LockPacks                bool                  `toml:"lock_packs"`
@@ -527,7 +536,31 @@ func applyEnv(cfg *Config) error {
 	if err := applyTelemetryEnv(cfg); err != nil {
 		return err
 	}
+	if err := applyAuditEnv(cfg); err != nil {
+		return err
+	}
 
+	return nil
+}
+
+func applyAuditEnv(cfg *Config) error {
+	if v, ok := os.LookupEnv("WHAT_IF_AUDIT_PATH"); ok && strings.TrimSpace(v) != "" {
+		cfg.Audit.Path = strings.TrimSpace(v)
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_AUDIT_MAX_BYTES"); ok && strings.TrimSpace(v) != "" {
+		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err != nil || n < 0 {
+			return fmt.Errorf("invalid WHAT_IF_AUDIT_MAX_BYTES %q: expected non-negative integer", v)
+		}
+		cfg.Audit.MaxBytes = n
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_AUDIT_INCLUDE_TEXT"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_AUDIT_INCLUDE_TEXT %q: %w", v, err)
+		}
+		cfg.Audit.IncludeText = b
+	}
 	return nil
 }
 
@@ -864,6 +897,20 @@ func (c *Config) Validate() error {
 	}
 	if err := c.Telemetry.validate(); err != nil {
 		return err
+	}
+	if err := c.Audit.validate(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (a *AuditConfig) validate() error {
+	a.Path = strings.TrimSpace(a.Path)
+	if a.MaxBytes < 0 {
+		return fmt.Errorf("audit.max_bytes must be >= 0, got %d", a.MaxBytes)
+	}
+	if a.MaxBytes == 0 {
+		a.MaxBytes = DefaultAuditMaxBytes
 	}
 	return nil
 }
@@ -1363,6 +1410,12 @@ func (c Config) Redacted() map[string]any {
 			"otlp_endpoint":         redactURLCredentials(c.Telemetry.OTLPEndpoint),
 			"propagate_traceparent": c.Telemetry.PropagateTraceparent,
 		},
+		"audit": map[string]any{
+			"enabled":      strings.TrimSpace(c.Audit.Path) != "",
+			"dest":         redactedAuditDest(c.Audit.Path),
+			"max_bytes":    c.Audit.MaxBytes,
+			"include_text": c.Audit.IncludeText,
+		},
 		"auth": map[string]any{
 			"oauth_enabled":             c.Auth.OAuthEnabled(),
 			"resource":                  c.Auth.Resource,
@@ -1449,6 +1502,18 @@ func redactURLCredentials(raw string) string {
 	}
 	u.User = nil
 	return u.String()
+}
+
+func redactedAuditDest(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch {
+	case trimmed == "":
+		return "off"
+	case strings.EqualFold(trimmed, "stderr"):
+		return "stderr"
+	default:
+		return "file"
+	}
 }
 
 func firstNonEmpty(a, b string) string {

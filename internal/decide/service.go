@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/roundhouse-is/what-if/internal/audit"
 	"github.com/roundhouse-is/what-if/internal/config"
 	"github.com/roundhouse-is/what-if/internal/media"
 	"github.com/roundhouse-is/what-if/internal/pack"
@@ -50,6 +51,7 @@ type Service struct {
 	Packs           *pack.Registry
 	Metrics         *telemetry.Registry
 	Tracer          *telemetry.Tracer
+	Audit           *audit.Ledger
 }
 
 // NewService constructs a Service wired with default media loader and HTTP client from cfg.
@@ -159,6 +161,12 @@ func (s *Service) Close() error {
 		}
 		cancel()
 	}
+	if s.Audit != nil {
+		if err := s.Audit.Close(); err != nil {
+			errs = append(errs, err)
+		}
+		s.Audit = nil
+	}
 	return errors.Join(errs...)
 }
 
@@ -233,6 +241,12 @@ func (s *Service) Decide(ctx context.Context, req DecideRequest) (singleOut *Dec
 	if isBatch {
 		opName = "decide_batch"
 	}
+	started := time.Now()
+	resolvedPack := req.PackSpec
+	var mediaCol *auditMediaCollector
+	if s.Audit != nil {
+		ctx, mediaCol = withAuditMediaCollector(ctx)
+	}
 	ctx, endSpan := s.startOpSpan(ctx, opName, telemetry.SpanKindServer)
 	defer func() {
 		var (
@@ -270,7 +284,10 @@ func (s *Service) Decide(ctx context.Context, req DecideRequest) (singleOut *Dec
 		if s.Metrics != nil {
 			s.Metrics.RecordRequest(opName, tierLabel, retErr)
 		}
-		endSpan(tierLabel, modelName, resolvePackLabel(req.Pack, req.PackSpec), itemsN, escalated, retErr)
+		auditReq := req
+		auditReq.PackSpec = resolvedPack
+		s.recordDecideAudit(ctx, opName, auditReq, mediaCol, singleOut, batchOut, retErr, started)
+		endSpan(tierLabel, modelName, resolvePackLabel(req.Pack, resolvedPack), itemsN, escalated, retErr)
 	}()
 
 	if req.MinConfidence != nil && (*req.MinConfidence < 0 || *req.MinConfidence > 1) {
@@ -281,6 +298,7 @@ func (s *Service) Decide(ctx context.Context, req DecideRequest) (singleOut *Dec
 	if err != nil {
 		return nil, nil, err
 	}
+	resolvedPack = packRun.spec
 	effReq := req
 	effReq.PackSpec = packRun.spec
 	effReq.Questions = packRun.questions
@@ -346,6 +364,7 @@ func (s *Service) decideSingle(ctx context.Context, req DecideRequest) (DecideRe
 		if err != nil {
 			return DecideResult{}, err
 		}
+		addAuditMediaHashes(ctx, parts)
 	}
 
 	hasAV := hasAudioOrVideo(parts)
@@ -420,6 +439,7 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 		if err != nil {
 			return BatchDecideResult{}, err
 		}
+		addAuditMediaHashes(ctx, parts)
 	}
 
 	hasAV := hasAudioOrVideo(parts)
@@ -823,6 +843,7 @@ func NormalizeRerankDocuments(rawDocs []json.RawMessage) ([]string, error) {
 
 // Rerank ranks candidate documents against query via /v1/rerank or noul fallback.
 func (s *Service) Rerank(ctx context.Context, query string, docs []string, topN *int, returnDocs bool, model string) (replyOut wire.RerankReply, retErr error) {
+	started := time.Now()
 	ctx, endSpan := s.startOpSpan(ctx, "rerank", telemetry.SpanKindServer)
 	var resolvedTier string
 	defer func() {
@@ -833,6 +854,7 @@ func (s *Service) Rerank(ctx context.Context, query string, docs []string, topN 
 		if s.Metrics != nil {
 			s.Metrics.RecordRequest("rerank", tierLabel, retErr)
 		}
+		s.recordRerankAudit(ctx, query, docs, model, resolvedTier, replyOut, retErr, started)
 		endSpan(tierLabel, replyOut.Model, "", len(docs), false, retErr)
 	}()
 

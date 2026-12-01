@@ -838,3 +838,65 @@ propagate_traceparent = true
 		t.Fatal("expected error for non-http/https otlp_endpoint")
 	}
 }
+
+func TestAuditConfigEnvValidationAndRedaction(t *testing.T) {
+	clearWhatIfEnv(t)
+	dir := t.TempDir()
+	auditPath := filepath.Join(dir, "audit.jsonl")
+	tomlPath := filepath.Join(dir, "audit.toml")
+	if err := os.WriteFile(tomlPath, []byte(`
+[audit]
+path = "`+filepath.ToSlash(auditPath)+`"
+max_bytes = 2048
+include_text = true
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load audit TOML: %v", err)
+	}
+	if cfg.Audit.Path != filepath.ToSlash(auditPath) || cfg.Audit.MaxBytes != 2048 || !cfg.Audit.IncludeText {
+		t.Fatalf("unexpected AuditConfig from TOML: %+v", cfg.Audit)
+	}
+	red := cfg.Redacted()["audit"].(map[string]any)
+	if red["enabled"] != true || red["dest"] != "file" || red["include_text"] != true || red["max_bytes"] != int64(2048) {
+		t.Fatalf("unexpected Redacted().audit: %+v", red)
+	}
+	redRaw, _ := json.Marshal(red)
+	if strings.Contains(string(redRaw), filepath.ToSlash(auditPath)) {
+		t.Fatalf("Redacted() leaked literal audit file path: %s", redRaw)
+	}
+
+	t.Setenv("WHAT_IF_AUDIT_PATH", "stderr")
+	t.Setenv("WHAT_IF_AUDIT_MAX_BYTES", "4096")
+	t.Setenv("WHAT_IF_AUDIT_INCLUDE_TEXT", "false")
+	envCfg, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load audit env overrides: %v", err)
+	}
+	if envCfg.Audit.Path != "stderr" || envCfg.Audit.MaxBytes != 4096 || envCfg.Audit.IncludeText {
+		t.Fatalf("unexpected AuditConfig after env overrides: %+v", envCfg.Audit)
+	}
+	if envCfg.Redacted()["audit"].(map[string]any)["dest"] != "stderr" {
+		t.Fatalf("expected dest=stderr, got %+v", envCfg.Redacted()["audit"])
+	}
+
+	defCfg := Default()
+	if err := defCfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if defCfg.Audit.MaxBytes != DefaultAuditMaxBytes {
+		t.Fatalf("expected default audit max_bytes=%d, got %d", DefaultAuditMaxBytes, defCfg.Audit.MaxBytes)
+	}
+	if defCfg.Redacted()["audit"].(map[string]any)["dest"] != "off" {
+		t.Fatalf("expected default audit dest=off, got %+v", defCfg.Redacted()["audit"])
+	}
+
+	bad := Default()
+	bad.Audit.MaxBytes = -1
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected error for negative audit.max_bytes")
+	}
+}

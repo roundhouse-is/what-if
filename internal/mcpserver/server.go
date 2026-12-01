@@ -389,7 +389,17 @@ func unmarshalUnwrappedContainer(raw json.RawMessage, wantDelim byte, dst any) e
 }
 
 func callContext(ctx context.Context, cfg config.Config, extra *mcp.RequestExtra) context.Context {
-	ctx = media.WithOwner(ctx, callerOwner(ctx, extra, cfg))
+	owner := callerOwner(ctx, extra, cfg)
+	ctx = media.WithOwner(ctx, owner)
+	caller := owner
+	if caller == "local" {
+		if extra != nil && extra.Header != nil {
+			caller = "mcp-http"
+		} else {
+			caller = "mcp-stdio"
+		}
+	}
+	ctx = decide.WithCaller(ctx, caller)
 	if !cfg.Auth.Passthrough || extra == nil || extra.Header == nil {
 		return ctx
 	}

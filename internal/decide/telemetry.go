@@ -5,13 +5,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/roundhouse-is/what-if/internal/audit"
 	"github.com/roundhouse-is/what-if/internal/pack"
 	"github.com/roundhouse-is/what-if/internal/telemetry"
 	"github.com/roundhouse-is/what-if/internal/version"
 	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
-// InitObservability starts opt-in OTLP tracing (and later observability sinks) from cfg.
+// InitObservability starts opt-in OTLP tracing and audit ledger sinks from cfg.
 func (s *Service) InitObservability() error {
 	if s == nil {
 		return nil
@@ -29,6 +30,13 @@ func (s *Service) InitObservability() error {
 			return err
 		}
 		s.Tracer = tr
+	}
+	if s.Audit == nil && strings.TrimSpace(s.Cfg.Audit.Path) != "" {
+		l, err := audit.Open(s.Cfg.Audit.Path, s.Cfg.Audit.MaxBytes, s.Cfg.Audit.IncludeText)
+		if err != nil {
+			return err
+		}
+		s.Audit = l
 	}
 	s.bindWireObserver()
 	return nil
