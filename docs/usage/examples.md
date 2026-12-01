@@ -128,37 +128,35 @@ safe         0.000         0.000          0
 
 ## Streaming semantic filter (`filter`)
 
-Pipe newline-delimited text or NDJSON records through bounded concurrency workers using Kleene 3-valued logic (`all` / `any`) and `grep`-aligned exit codes (`0` matched, `1` none matched, `2` error or `--on-uncertain=fail`):
+Pipe newline-delimited text (such as `git log --oneline`) or NDJSON records through bounded concurrency workers using Kleene 3-valued logic (`all` / `any`) and `grep`-aligned exit codes (`0` matched, `1` none matched, `2` error or `--on-uncertain=fail`):
 
 ```bash
-printf '%s\n' \
-  "a1b2c3d docs: clarify quickstart env vars" \
-  "e4f5a6b feat!: drop deprecated v1 config keys" \
-  "c7d8e9f deprecate: warn on legacy header" \
-  "9a8b7c6 breaking: require pack when lock_packs is true" |
+git log --oneline -n 6 |
   what-if filter \
-    --noul "breaking=Does this commit introduce a breaking change?" \
+    --min-confidence 0.50 \
+    --noul "docs_change=Does this commit update documentation?" \
     --on-uncertain stderr
 ```
 
 Stdout (confident matches):
 
 ```text
-e4f5a6b feat!: drop deprecated v1 config keys
-9a8b7c6 breaking: require pack when lock_packs is true
+c8ec5a9 docs: add usage examples and CLI demo outputs
+587bdee docs: document quorums, init, and hook recipes
 ```
 
-Stderr (borderline item routed by `--on-uncertain stderr`):
+Stderr (borderline items routed by `--on-uncertain stderr`):
 
 ```text
-c7d8e9f deprecate: warn on legacy header
+02ecdbe feat(site): show hooks and filter on the landing
+5e9adee feat(skills): add progressive disclosure references
 ```
 
 Adding `--annotate` emits structured NDJSON per match:
 
 ```json
-{"item":"e4f5a6b feat!: drop deprecated v1 config keys","confidence":0.85,"answers":{"breaking":{"type":"noul","noul":0.925,"confidence":0.85,"uncertain":false}}}
-{"item":"9a8b7c6 breaking: require pack when lock_packs is true","confidence":0.85,"answers":{"breaking":{"type":"noul","noul":0.925,"confidence":0.85,"uncertain":false}}}
+{"item":"c8ec5a9 docs: add usage examples and CLI demo outputs","confidence":0.848826,"answers":{"docs_change":{"type":"noul","noul":0.9244128195734519,"confidence":0.8488256391469038,"uncertain":false}}}
+{"item":"587bdee docs: document quorums, init, and hook recipes","confidence":0.84458,"answers":{"docs_change":{"type":"noul","noul":0.9222897986068532,"confidence":0.8445795972137065,"uncertain":false}}}
 ```
 
 ## Deterministic VCR record and replay (`--record` / `--replay`)
