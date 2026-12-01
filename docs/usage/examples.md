@@ -8,11 +8,31 @@ tags: [guide, examples, demos, cli, mcp]
 
 # Usage examples and demos
 
-All CLI and HTTP examples below show unmodified output formats from the `what-if` binary (with local timestamps and latencies preserved from a sample run against `http://127.0.0.1:7700`).
+Walk through runnable CLI, MCP, and observability tasks from single-pass checks to multi-model quorums. Every section shows why you would reach for that feature, the exact command, and unmodified output from `what-if`.
+
+> [!NOTE]
+> All CLI and HTTP examples below show unmodified output formats from the `what-if` binary (with local timestamps and latencies preserved from a sample run against `http://127.0.0.1:7700`).
+
+## Examples by task
+
+| What you want to do | Command / feature | Section |
+|---|---|---|
+| Ask yes/no, choice, and rating questions together | `what-if ask` | [Single-pass decision checks (`ask`)](#single-pass-decision-checks-ask) |
+| Run cheap on easy checks, retry uncertain ones on a larger model | `--escalate` | [Confidence-gated tier cascading (`fast -> accurate`)](#confidence-gated-tier-cascading-fast-accurate) |
+| Highlight exact entity spans in text | `what-if ask --span` | [Inline span highlighting (`--span`)](#inline-span-highlighting-span) |
+| Test how edits or commands change the verdict before acting | `what-if compare` | [Counterfactual comparison (`compare`)](#counterfactual-comparison-compare) |
+| Filter piped lines or JSONL by meaning, like semantic `grep` | `what-if filter` | [Streaming semantic filter (`filter`)](#streaming-semantic-filter-filter) |
+| Record model replies once and sweep thresholds offline | `--record` / `--replay` | [Deterministic VCR record and replay (`--record` / `--replay`)](#deterministic-vcr-record-and-replay-record-replay) |
+| Measure calibration error and choose `min_confidence` from data | `what-if eval` | [Empirical calibration evaluator (`eval`)](#empirical-calibration-evaluator-eval) |
+| Catch bad question phrasing or double-barreled checks early | `what-if lint` | [Question design linter (`lint`)](#question-design-linter-lint) |
+| Run versioned packs that skip irrelevant follow-up questions | `what-if models`, `--pack` | [Decision Packs, applicability masking, and discovery (`models`, `--pack`)](#decision-packs-applicability-masking-and-discovery-models-pack) |
+| Require multiple models to agree on high-stakes gates | `quorum:<name>` | [Multi-model quorum consensus (`quorum:<name>`)](#multi-model-quorum-consensus-quorumname) |
+| Sort search hits or documents by relevance | `what-if rerank` | [Document reranking (`rerank`)](#document-reranking-rerank) |
+| Call over HTTP MCP and inspect Prometheus metrics and audit logs | `serve`, `/_/metrics`, audit | [MCP Streamable HTTP, Prometheus `/_/metrics`, and Audit Ledger](#mcp-streamable-http-prometheus-metrics-and-audit-ledger) |
 
 ## Single-pass decision checks (`ask`)
 
-Combine independent `noul`, `choice`, and `score` questions in one forward pass:
+Use `what-if ask` to ask independent `noul` (yes/no), `choice` (one label from a list), and `score` (ordered scale) questions together in one forward pass:
 
 ```bash
 what-if ask \
@@ -32,7 +52,7 @@ tone    score   neutral (1.120)  0.880       false
 
 ## Confidence-gated tier cascading (`fast -> accurate`)
 
-With `[tiers.fast] escalate_to = "accurate"` (or `--escalate`), only uncertain non-refused questions re-evaluate on `accurate` while confident questions stay on `fast`:
+Start with a fast, low-latency model and only escalate ambiguous questions to a heavier tier. With `[tiers.fast] escalate_to = "accurate"` (or `--escalate`), uncertain non-refused questions re-evaluate on `accurate` while confident answers stay on `fast`:
 
 ```bash
 what-if ask --min-confidence 0.85 --escalate \
@@ -83,7 +103,7 @@ what-if ask --min-confidence 0.85 --escalate \
 
 ## Inline span highlighting (`--span`)
 
-Pass `--span` on text `--state` inputs (for example on `gliner2-base-v1`) to render Unicode rune-offset underline spans in terminal tables:
+When you need to see *which words* triggered a match rather than just a boolean score, pass `--span` on text `--state` inputs (for example on `gliner2-base-v1`) to render Unicode rune-offset underline spans in terminal tables:
 
 ```bash
 what-if ask --model gliner2-base-v1 \
@@ -104,7 +124,7 @@ spans[entities]:
 
 ## Counterfactual comparison (`compare`)
 
-Supply `--base-state` and RFC 7396 merge patches via `--scenario` to surface baseline anchors, signed deltas (`delta=[...]`), choice `[FLIP]` indicators, and normalized `SENSITIVITY` leverage ranking:
+Before running a command or applying a change, test candidate edits side by side against the baseline state. Supply `--base-state` and RFC 7396 merge patches via `--scenario` to surface baseline anchors, signed deltas (`delta=[...]`), choice `[FLIP]` indicators, and normalized `SENSITIVITY` leverage ranking:
 
 ```bash
 what-if compare \
@@ -128,7 +148,7 @@ safe         0.000         0.000          0
 
 ## Streaming semantic filter (`filter`)
 
-Pipe newline-delimited text (such as `git log --oneline`) or NDJSON records through bounded concurrency workers using Kleene 3-valued logic (`all` / `any`) and `grep`-aligned exit codes (`0` matched, `1` none matched, `2` error or `--on-uncertain=fail`):
+Think of `what-if filter` as `grep` for meaning: pipe newline-delimited text (such as `git log --oneline`) or NDJSON records through bounded concurrency workers using Kleene 3-valued logic (`all` / `any`) and `grep`-aligned exit codes (`0` matched, `1` none matched, `2` error or `--on-uncertain=fail`), routing borderline items to `stderr` or dropping them cleanly:
 
 ```bash
 git log --oneline -n 6 |
@@ -161,7 +181,7 @@ Adding `--annotate` emits structured NDJSON per match:
 
 ## Deterministic VCR record and replay (`--record` / `--replay`)
 
-Record secret-stripped wire replies once, then sweep `min_confidence` thresholds completely offline with zero network sockets opened:
+Record secret-stripped wire replies once, then sweep `min_confidence` thresholds in CI or locally with zero network sockets opened:
 
 ```bash
 what-if ask --no-escalate --record release.vcr.jsonl \
@@ -169,6 +189,9 @@ what-if ask --no-escalate --record release.vcr.jsonl \
   --noul "breaking=Does this break the public API?" \
   --json
 ```
+
+> [!TIP]
+> Cassettes save raw probabilities without locking in `min_confidence` or hostnames, so you can re-run the same cassette offline while tuning stricter confidence thresholds.
 
 Recorded cassette entry (`release.vcr.jsonl`):
 
@@ -196,7 +219,7 @@ error: one or more answers fell below min_confidence
 
 ## Empirical calibration evaluator (`eval`)
 
-Stream a labeled JSONL golden set to compute ECE, ACE, Brier score, log loss, AURC, selective accuracy curves, and an empirical `min_confidence` recommendation:
+Pick a `min_confidence` threshold from your own labeled data instead of guessing. Stream a labeled JSONL golden set to compute ECE, ACE, Brier score, log loss, AURC, selective accuracy curves, and an empirical `min_confidence` recommendation:
 
 ```bash
 what-if eval --no-escalate \
@@ -228,7 +251,7 @@ gates: PASS
 
 ## Question design linter (`lint`)
 
-Check rubrics and packs offline (`Q001`-`Q008`), and optionally run model-backed semantic checks (`S001`-`S003`):
+Catch phrasing bias, missing escape options, and compound checks before shipping a question set. Check rubrics and packs offline (`Q001`-`Q008`), and optionally run model-backed semantic checks (`S001`-`S003`):
 
 ```bash
 what-if lint --questions-file bad-questions.json --strict
@@ -264,7 +287,7 @@ error: question lint failed (0 error(s), 1 warning(s))
 
 ## Decision Packs, applicability masking, and discovery (`models`, `--pack`)
 
-Inspect configured tiers, quorums, and loaded packs with `what-if models`:
+Version your questions, confidence floors, conditional `when` guards, and `pass_if` rules in one TOML/JSON pack so every caller evaluates the exact same rubric. Inspect configured tiers, quorums, and loaded packs with `what-if models`:
 
 ```bash
 what-if models --no-upstream
@@ -317,7 +340,7 @@ error: pack "change-gate" verdict: fail
 
 ## Multi-model quorum consensus (`quorum:<name>`)
 
-Query multiple models in parallel and pool calibrated distributions with base-2 Jensen-Shannon divergence checks:
+For high-stakes actions, require two or more independent models to agree before passing. Query multiple models in parallel and pool calibrated distributions with base-2 Jensen-Shannon divergence (`disagreement`) checks:
 
 ```bash
 what-if ask --model quorum:deploy_gate \
@@ -402,7 +425,7 @@ what-if ask --model quorum:strict_jsd \
 
 ## Document reranking (`rerank`)
 
-Rank candidate hits via `POST /v1/rerank` (with automatic chunked System One `noul` fallback when `/v1/rerank` is unsupported):
+Sort search hits by relevance so callers read only the best matches. Rank candidate hits via `POST /v1/rerank` (with automatic chunked System One `noul` fallback when `/v1/rerank` is unsupported):
 
 ```bash
 what-if rerank \
@@ -422,7 +445,7 @@ RANK  INDEX  SCORE   DOCUMENT
 
 ## MCP Streamable HTTP, Prometheus `/_/metrics`, and Audit Ledger
 
-Sample Streamable HTTP MCP `decide` call against `http://127.0.0.1:8790/_/mcp`:
+When running `what-if serve`, monitor request health and decision history without logging raw inputs by default. Sample Streamable HTTP MCP `decide` call against `http://127.0.0.1:8790/_/mcp`:
 
 ```json
 {

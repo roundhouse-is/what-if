@@ -8,7 +8,7 @@ tags: [guide, init, hooks, ci, quorum]
 
 # Integrations and hooks
 
-`what-if init` generates secret-free MCP client configs, starter `config.toml` files, and automation templates without reading or emitting live credentials.
+Moving from one-off prompts to reliable automation means saving reviewed questions, confidence floors, and pass rules in version-controlled Decision Packs (`.what-if/packs/*.toml`), then wiring hosts and hooks to enforce them. `what-if init` generates secret-free MCP client configs, starter `config.toml` files, and automation templates without reading or emitting live credentials.
 
 ## From a question to a gate
 
@@ -70,7 +70,10 @@ ffmpeg            warn    not found (WAV audio and images work; MP3/FLAC/OGG tra
 upstream          ok      http://127.0.0.1:7700 reachable (3 decision model(s))
 ```
 
-Pass `--write` to merge atomically into an existing JSON (`claude-code`, `claude-desktop`, `cursor`, `opencode`, `mcp-json`) or TOML (`codex`) config while preserving sibling entries and writing a `0600` `.bak` backup. Files containing `.jsonc` comments (`//` or `/*`) are refused untouched so comments are never stripped.
+Pass `--write` to merge atomically into an existing JSON (`claude-code`, `claude-desktop`, `cursor`, `opencode`, `mcp-json`) or TOML (`codex`) config while preserving sibling entries and writing a `0600` `.bak` backup.
+
+> [!TIP]
+> `--write` checks for `.jsonc` comments (`//` or `/*`) before touching any file and refuses edits rather than stripping your comments.
 
 ## Fail-closed `PreToolUse` agent safety gate
 
@@ -105,6 +108,9 @@ The emitted hook reads tool-call JSON on `stdin` and enforces three outcomes:
 - **Exit `0` (`pass`):** Allow execution.
 - **Exit `2` (`uncertain`):** Stop and request explicit human confirmation.
 - **Exit `1` (`fail` or upstream unreachable):** Fail closed and block execution.
+
+> [!IMPORTANT]
+> **Guard uncertain answers explicitly in `pass_if`.** In Kleene 3-valued pack logic, any refused, skipped, or low-confidence answer evaluates to `unknown` (`!unknown == unknown`). Writing `!destructive.uncertain && !secret_exposure.uncertain` ensures ambiguous calls return `verdict=uncertain` (`exit 2`, ask a human) instead of passing silently.
 
 ## Instant `pre-commit` pack linting
 

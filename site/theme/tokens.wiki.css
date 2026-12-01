@@ -169,3 +169,7 @@ html .wordmark {
   color: var(--color-heading);
 }
 html .brand-sub { font-family: var(--font-code); }
+
+/* Identifier cells and inline code in tables stay whole instead of breaking mid-word. */
+html .prose td:first-child > code:only-child { white-space: nowrap; }
+html .prose td code { overflow-wrap: normal; }

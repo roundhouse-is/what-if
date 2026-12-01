@@ -10,7 +10,12 @@ tags: [reference, config, env, toml]
 
 Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, then `${XDG_CONFIG_HOME:-~/.config}/what-if/config.toml` on Linux/macOS or `%AppData%\what-if\config.toml` on Windows (honoring `XDG_CONFIG_HOME` when set, or `--config`), then built-in defaults.
 
+> [!TIP]
+> **Minimal setup:** For most local runs, only `WHAT_IF_BASE_URL`, `WHAT_IF_API_KEY`, and `WHAT_IF_MODEL` are needed. Run `what-if init --client config-toml` to print a clean starter `config.toml`, then verify it with `what-if doctor`.
+
 ## Environment variables
+
+### Core and model tiers
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -27,9 +32,22 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_MIN_CONFIDENCE` | `0.0` | Default abstention threshold (`[0, 1]`) |
 | `WHAT_IF_ALLOW_MODELS` | empty | Comma-separated allowlist for raw model overrides |
 | `WHAT_IF_LOCK_TIERS` | `false` | Restrict tool schemas and calls to configured tiers only |
+| `WHAT_IF_MAX_ITEMS` | `200` | Maximum batch `items` entries per `decide` call |
+| `WHAT_IF_MAX_PARALLEL` | `8` | Maximum concurrent upstream requests in batch `items` and `what_if` |
+| `WHAT_IF_TIMEOUT` | `60s` | Per-request upstream HTTP timeout |
+
+### Decision packs and spans
+
+| Variable | Default | Purpose |
+|---|---|---|
 | `WHAT_IF_PACK_DIRS` | OS config `packs`, `./.what-if/packs` | OS path-list of `.toml`/`.json` Decision Pack directories (`none` or `[]` disables) |
 | `WHAT_IF_LOCK_PACKS` | `false` | Restrict `decide` and `what_if` schemas and calls to loaded Decision Packs only |
 | `WHAT_IF_ENABLE_SPANS` | `false` | Enable `span` / `roundhouse.span` question support |
+
+### Media and uploads
+
+| Variable | Default | Purpose |
+|---|---|---|
 | `WHAT_IF_MEDIA_ROOTS` | `$PWD` | OS path-list allowlist (`:` on Unix, `;` on Windows) for local media files; set to `none` (or TOML `[]`) to disable local paths |
 | `WHAT_IF_MEDIA_MODALITIES` | `image,audio,video,file` | Comma-separated subset of `image,audio,video,file`, `all`, or `none` (text-only) |
 | `WHAT_IF_MAX_MEDIA_BYTES` | `26214400` | Maximum bytes per media file, remote fetch, or uploaded artifact (`25 MiB`) |
@@ -42,10 +60,13 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_MEDIA_UPLOAD_TTL` | `15m` | Expiration lifetime for uploaded `media://<id>` artifacts |
 | `WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES` | `268435456` | Total active byte cap across ephemeral uploads (`256 MiB`) |
 | `WHAT_IF_MEDIA_UPLOAD_MAX_COUNT` | `128` | Maximum active uploaded artifacts |
-| `WHAT_IF_MAX_ITEMS` | `200` | Maximum batch `items` entries per `decide` call |
-| `WHAT_IF_MAX_PARALLEL` | `8` | Maximum concurrent upstream requests in batch `items` and `what_if` |
 | `WHAT_IF_FFMPEG_PATH` | `ffmpeg` | Path or binary name for non-WAV audio transcoding |
 | `WHAT_IF_FFMPEG_TIMEOUT` | `30s` | Maximum runtime per `ffmpeg` transcode invocation |
+
+### HTTP server and OAuth 2.1
+
+| Variable | Default | Purpose |
+|---|---|---|
 | `WHAT_IF_SERVER_TOKEN` | empty | Optional bearer token guarding HTTP `/_/mcp` |
 | `WHAT_IF_SERVER_TOKEN_FILE` | empty | Path to file containing HTTP `/_/mcp` static bearer token |
 | `WHAT_IF_AUTH_RESOURCE` | empty | Explicit RFC 9728 `resource` URL (defaults from request host when unset) |
@@ -66,6 +87,11 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_AUTH_ALLOW_MISSING_EXPIRATION` | `false` | Allow verified tokens that omit an `exp` claim |
 | `WHAT_IF_AUTH_PASSTHROUGH` | `false` | Forward caller-supplied upstream API keys from HTTP MCP requests |
 | `WHAT_IF_AUTH_PASSTHROUGH_HEADER` | empty | Override pass-through header (default: `X-Upstream-API-Key` with A/B, `Authorization` standalone) |
+
+### VCR, cache, telemetry, and audit
+
+| Variable | Default | Purpose |
+|---|---|---|
 | `WHAT_IF_RECORD` | empty | JSONL VCR cassette path to record normalized wire replies |
 | `WHAT_IF_REPLAY` | empty | JSONL VCR cassette path for offline deterministic replay |
 | `WHAT_IF_CACHE_ENABLED` | `false` | Enable `os.OpenRoot` content-addressed local disk cache for calibrated wire replies |
@@ -79,7 +105,6 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_AUDIT_PATH` | empty | Opt-in append-only NDJSON audit ledger path (`0600` file or `"stderr"`) |
 | `WHAT_IF_AUDIT_MAX_BYTES` | `104857600` | Maximum audit ledger bytes (`100 MiB`) before rotating to `<path>.1` |
 | `WHAT_IF_AUDIT_INCLUDE_TEXT` | `false` | Retain raw `state`, `query`, `documents`, and `spans[].text` in audit entries |
-| `WHAT_IF_TIMEOUT` | `60s` | Per-request upstream HTTP timeout |
 
 ## Example `config.toml`
 

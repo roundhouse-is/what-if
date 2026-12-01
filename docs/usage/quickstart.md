@@ -8,82 +8,37 @@ tags: [guide, quickstart, mcp, cli]
 
 # Quickstart
 
+Install the binary, point it at your model endpoint, and run your first probability check from the terminal or an MCP client.
+
 ## Prerequisites
 
 - An upstream decision endpoint (`Roundhouse`, `llama.cpp`, `vLLM`, FastFlowLM, TypeSafe, OpenAI, OpenRouter, or Liquid AI).
 - Optional: `ffmpeg` on `PATH` if you pass compressed audio files (`.mp3`, `.m4a`, `.ogg`, `.flac`) instead of `.wav`.
 
-## Connect via MCP (`stdio`)
+## 1. Install and verify connectivity
 
-Configure your MCP client with the `what-if` binary:
-
-```json
-{
-  "mcpServers": {
-    "what-if": {
-      "command": "what-if",
-      "args": ["mcp"],
-      "env": {
-        "WHAT_IF_BASE_URL": "http://127.0.0.1:7700",
-        "WHAT_IF_API_KEY": "your-api-key",
-        "WHAT_IF_MODEL": "clef-flash",
-        "WHAT_IF_MODEL_OMNI": "clef-omni"
-      }
-    }
-  }
-}
-```
-
-## Run as an HTTP service
+Install the static CLI/MCP binary with Go (or grab a prebuilt archive for Linux, macOS, or Windows from [GitHub Releases](https://github.com/roundhouse-is/what-if/releases)):
 
 ```bash
-# Static bearer guard
-WHAT_IF_SERVER_TOKEN="$MCP_GATEWAY_TOKEN" \
-  what-if serve --listen 127.0.0.1:8790
-
-# OAuth 2.1 Resource Server (JWKS / RFC 7662) + caller upstream key pass-through
-WHAT_IF_AUTH_ISSUER="https://idp.example.com" \
-WHAT_IF_AUTH_REQUIRED_SCOPES="decide:read" \
-WHAT_IF_AUTH_PASSTHROUGH=true \
-  what-if serve --listen 127.0.0.1:8790
+go install github.com/roundhouse-is/what-if/cmd/what-if@latest
 ```
 
-- MCP Streamable HTTP endpoint: `http://127.0.0.1:8790/_/mcp`
-- Optional ephemeral media uploads (when `WHAT_IF_ENABLE_MEDIA_UPLOAD=true`): `POST /_/media` (raw binary or `multipart/form-data` `file` field, returns `{"uri":"media://<id>",...}`) and `DELETE /_/media/{id}` behind the same inbound auth. External session sandboxes such as `agentfs mount` can also be exposed directly via `WHAT_IF_MEDIA_ROOTS`.
-- Optional remote presigned URLs: set `WHAT_IF_ALLOW_REMOTE_MEDIA=true` and `WHAT_IF_REMOTE_MEDIA_ALLOW_HOSTS="cdn.example.com"` to permit SSRF-checked `https://` URLs in `media[]`.
-- RFC 9728 Protected Resource Metadata (when OAuth is enabled): `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/_/mcp`
-- Liveness check: `http://127.0.0.1:8790/healthz`
-- With both inbound auth (`server_token` or `[auth]`) and `WHAT_IF_AUTH_PASSTHROUGH=true`, clients send their MCP token in `Authorization: Bearer ...` and their upstream API key in `X-Upstream-API-Key`. With pass-through alone, callers send their upstream key in `Authorization: Bearer ...`.
-
-## Discover the bundled Agent Skill
-
-`what-if` embeds its Agent Skill directly inside the binary and serves it via the `io.modelcontextprotocol/skills` MCP extension (`directoryRead: true`) and standard MCP resources:
-
-- Canonical skill URI: `skill://what-if/SKILL.md` (`text/markdown`)
-- Progressive disclosure references (fetched on demand): `skill://what-if/references/packs-and-quorums.md` and `skill://what-if/references/cli-workflows.md`
-- Discovery methods: `skills/list`, `skills/get`, `resources/list`, `resources/read`, and `resources/directory/read` (`skill://what-if`)
-
-Clients with Skills over MCP support load guidance directly from the connected server with zero local file installation.
-
-## Run with containers
+Set your endpoint URL, API key, and default model, then check that everything resolves cleanly:
 
 ```bash
-# Minimal scratch runtime (< 11 MB, non-root UID 65532)
-podman run --rm -p 8790:8790 \
-  -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
-  -e WHAT_IF_API_KEY="$RH_KEY" \
-  -e WHAT_IF_SERVER_TOKEN="$MCP_GATEWAY_TOKEN" \
-  -v "$PWD:/work:ro" -e WHAT_IF_MEDIA_ROOTS=/work \
-  ghcr.io/roundhouse-is/what-if:latest
+export WHAT_IF_BASE_URL="http://127.0.0.1:7700"
+export WHAT_IF_API_KEY="$RH_KEY"
+export WHAT_IF_MODEL="clef-flash"
 
-# Omni runtime (Alpine + ffmpeg for non-WAV audio normalization)
-podman run --rm -p 8790:8790 \
-  -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
-  -e WHAT_IF_API_KEY="$RH_KEY" \
-  ghcr.io/roundhouse-is/what-if:omni
+what-if doctor
 ```
 
-## Run from the CLI
+> [!TIP]
+> Run `what-if doctor` whenever you change config or move machines. It verifies config precedence, `media_roots`, `ffmpeg` availability, and live upstream model discovery without sending any evaluation data.
+
+## 2. Run your first check from the CLI
+
+Ask `noul` (yes/no), `choice` (one label from a list), and `score` (ordered rating) questions in one pass:
 
 ```bash
 what-if ask \
@@ -103,4 +58,94 @@ team    choice  billing          0.910       false
 tone    score   neutral (1.120)  0.880       false
 ```
 
-See [Integrations and hooks](integrations.md) to generate client snippets with `what-if init`, and [Usage examples and demos](examples.md) for tier cascading, `compare`, `filter`, `--span`, Decision Packs, quorums, `eval`, `lint`, VCR cassettes, and telemetry examples.
+How to read the output:
+
+- **`p=0.935`**: The raw probability that `urgent` is `true` (closer to `1.0` means more likely `true`; closer to `0.0` means `false`).
+- **`CONFIDENCE 0.870`**: Certainty score in `[0, 1]`. For `noul`, `confidence = |2p - 1|`, measuring how far the answer sits from a 50/50 coin flip.
+- **`UNCERTAIN false`**: Confidence cleared your configured threshold. When an answer falls below `min_confidence`, `uncertain` flips to `true` so your script or agent knows not to guess.
+
+## 3. Connect via MCP (`stdio`)
+
+Generate a secret-free MCP config for your client with `what-if init` (supports `claude-code`, `claude-desktop`, `opencode`, `cursor`, `codex`, `mcp-json`, and `config-toml`), or add the `mcpServers` block directly:
+
+```bash
+what-if init --client claude-code --write
+```
+
+Or configure `mcpServers` manually (`what-if init` writes `"${WHAT_IF_API_KEY}"` env-var references automatically):
+
+```json
+{
+  "mcpServers": {
+    "what-if": {
+      "command": "what-if",
+      "args": ["mcp"],
+      "env": {
+        "WHAT_IF_BASE_URL": "http://127.0.0.1:7700",
+        "WHAT_IF_API_KEY": "your-api-key",
+        "WHAT_IF_MODEL": "clef-flash",
+        "WHAT_IF_MODEL_OMNI": "clef-omni"
+      }
+    }
+  }
+}
+```
+
+### Automatic Agent Skill discovery
+
+> [!NOTE]
+> MCP clients that support the `io.modelcontextprotocol/skills` extension (`directoryRead: true`) load `what-if` guidance directly from the binary with zero local file setup.
+
+`what-if` embeds its Agent Skill inside the compiled binary and exposes it via standard MCP resources and `skills/*` calls:
+
+- Canonical skill URI: `skill://what-if/SKILL.md` (`text/markdown`)
+- Progressive disclosure references (fetched on demand): `skill://what-if/references/packs-and-quorums.md` and `skill://what-if/references/cli-workflows.md`
+- Discovery methods: `skills/list`, `skills/get`, `resources/list`, `resources/read`, and `resources/directory/read` (`skill://what-if`)
+
+## 4. Run as an HTTP service or container
+
+Run Streamable HTTP mode when sharing one `what-if` gateway across clients or remote hosts:
+
+```bash
+# Static bearer guard
+WHAT_IF_SERVER_TOKEN="$MCP_GATEWAY_TOKEN" \
+  what-if serve --listen 127.0.0.1:8790
+
+# OAuth 2.1 Resource Server (JWKS / RFC 7662) + caller upstream key pass-through
+WHAT_IF_AUTH_ISSUER="https://idp.example.com" \
+WHAT_IF_AUTH_REQUIRED_SCOPES="decide:read" \
+WHAT_IF_AUTH_PASSTHROUGH=true \
+  what-if serve --listen 127.0.0.1:8790
+```
+
+Or run the published non-root container (`latest` scratch is `< 11 MB`; `omni` adds Alpine + `ffmpeg` for non-WAV audio):
+
+```bash
+# Minimal scratch runtime (< 11 MB, non-root UID 65532)
+podman run --rm -p 8790:8790 \
+  -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
+  -e WHAT_IF_API_KEY="$RH_KEY" \
+  -e WHAT_IF_SERVER_TOKEN="$MCP_GATEWAY_TOKEN" \
+  -v "$PWD:/work:ro" -e WHAT_IF_MEDIA_ROOTS=/work \
+  ghcr.io/roundhouse-is/what-if:latest
+
+# Omni runtime (Alpine + ffmpeg for non-WAV audio normalization)
+podman run --rm -p 8790:8790 \
+  -e WHAT_IF_BASE_URL=http://host.containers.internal:7700 \
+  -e WHAT_IF_API_KEY="$RH_KEY" \
+  ghcr.io/roundhouse-is/what-if:omni
+```
+
+> [!IMPORTANT]
+> Always set `WHAT_IF_SERVER_TOKEN` or `[auth]` (OAuth 2.1) when binding beyond loopback. Non-loopback startups with unauthenticated ephemeral media uploads are refused by default.
+
+| HTTP surface | Details |
+|---|---|
+| **MCP endpoint** | `http://127.0.0.1:8790/_/mcp` |
+| **Liveness check** | `http://127.0.0.1:8790/healthz` |
+| **Ephemeral media uploads** | When `WHAT_IF_ENABLE_MEDIA_UPLOAD=true`: `POST /_/media` (raw binary or `multipart/form-data` `file` field, returns `{"uri":"media://<id>",...}`) and `DELETE /_/media/{id}` behind inbound auth. External session sandboxes such as `agentfs mount` can also be exposed directly via `WHAT_IF_MEDIA_ROOTS`. |
+| **Remote presigned URLs** | Set `WHAT_IF_ALLOW_REMOTE_MEDIA=true` and `WHAT_IF_REMOTE_MEDIA_ALLOW_HOSTS="cdn.example.com"` to permit SSRF-checked `https://` URLs in `media[]`. |
+| **OAuth 2.1 metadata** | RFC 9728 Protected Resource Metadata when OAuth is enabled: `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/_/mcp`. |
+| **Key pass-through** | With both inbound auth (`server_token` or `[auth]`) and `WHAT_IF_AUTH_PASSTHROUGH=true`, clients send their MCP token in `Authorization: Bearer ...` and their upstream API key in `X-Upstream-API-Key`. With pass-through alone, callers send their upstream key in `Authorization: Bearer ...`. |
+
+See [Integrations and hooks](integrations.md) to wire Decision Packs and safety hooks, [Question design](question-design.md) for phrasing and threshold rules, and [Usage examples and demos](examples.md) for tier cascading, `compare`, `filter`, `--span`, quorums, `eval`, `lint`, VCR cassettes, and telemetry examples.

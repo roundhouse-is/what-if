@@ -8,6 +8,10 @@ tags: [architecture, wires, mcp, media]
 
 # System architecture
 
+Every `what-if` request flows through three stages: (1) config and tier resolution alongside root-contained media loading and `ffmpeg` WAV normalization, (2) standard HTTP egress (`POST /v1/systemone`, `POST /v1/decisions`, or `POST /v1/rerank`) with retry, disk caching, or VCR record/replay, and (3) confidence/margin enrichment, Kleene pack masking (`when`/`pass_if`), Prometheus/OTLP telemetry, and redacted audit logging.
+
+## Package layout
+
 `what-if` is organized into pure, testable Go packages under `internal/`:
 
 | Package | Responsibility |
@@ -28,31 +32,32 @@ tags: [architecture, wires, mcp, media]
 
 ## Wire selection and portability
 
-When `wire` is set to `auto`, `what-if` selects the standard upstream endpoint based on payload features:
+When `wire` is set to `auto`, `what-if` selects the standard upstream endpoint based on payload features (OpenRouter maps `/api/v1/systemone` or `/api/alpha/decisions`; Liquid AI maps `/decisions/v1/systemone`):
 
 ```mermaid
 flowchart TD
-  Req["Normalized Ask"] --> Dialect{"Configured dialect?"}
-  Dialect -->|"openrouter"| OR["OpenRouter (/api/v1/systemone or /api/alpha/decisions)"]
-  Dialect -->|"liquid"| LQ["Liquid (/decisions/v1/systemone)"]
-  Dialect -->|"openai"| OAI["OpenAI (/v1/decisions)"]
-  Dialect -->|"auto or systemone"| Check{"cache_key set<br/>and text/image only?"}
-  Check -->|"Yes and auto"| OAI
-  Check -->|"No"| S1["System One (POST /v1/systemone)"]
+  Wire{"wire setting"} -->|"openrouter"| OR["OpenRouter<br/>/api/v1/systemone"]
+  Wire -->|"liquid"| LQ["Liquid AI<br/>decisions v1"]
+  Wire -->|"auto"| Auto{"cache_key +<br/>text/image?"}
+  Wire -->|"openai"| OAI["OpenAI<br/>/v1/decisions"]
+  Wire -->|"systemone"| S1["System One<br/>/v1/systemone"]
+  Auto -->|"yes"| OAI
+  Auto -->|"no"| S1
 ```
 
 All requests send only standard `Authorization: Bearer <key>` and `Content-Type: application/json`. Roundhouse-specific diagnostics (`x-roundhouse-request-id`, `x-roundhouse-warning`, `x-roundhouse-dropped-fields`) are read opportunistically from response headers without requiring custom request headers.
 
-VCR cassettes (`--record` / `--replay`) and the opt-in `os.OpenRoot` disk cache (`[cache]`) operate inside `internal/wire` below `decide.EnrichReply`. Request digests hash normalized model, wire, state, media SHA-256 digests, and question schemas while excluding credentials, hostnames, `cache_key`, and per-question `min_confidence`, so recorded responses remain threshold-independent across offline `what-if eval` sweeps and `ask`/`compare`/`filter` runs while `--replay` blocks outbound HTTP sockets fail-closed.
+> [!NOTE]
+> **Why VCR cassettes and `[cache]` stay valid across threshold changes:** `internal/wire` sits below `decide.EnrichReply`. Request digests hash normalized model, wire, state, media SHA-256 digests, and question schemas while excluding credentials, hostnames, `cache_key`, and per-question `min_confidence`. You can sweep `--min-confidence` offline in `what-if eval` or `ask`/`compare`/`filter`, and `--replay` blocks outbound HTTP sockets fail-closed.
 
 ## Sensor enrichment math
 
-| Primitive | Reported fields | Formula |
-|---|---|---|
-| `noul` | `noul`, `confidence`, `uncertain` | `confidence = \|2 * noul - 1\|` |
-| `choice` | `choice`, `confidence`, `top2_margin`, `uncertain`, `probabilities` | `top2_margin = p1 - p2`; fallback `confidence = (N * p1 - 1) / (N - 1)` |
-| `score` | `score`, `confidence`, `legend`, `uncertain`, `probabilities` | Weighted index `sum(i * p_i)` over ordered levels `0..L-1` |
-| `span` | `spans[]` (`label`, `text`, `start`, `end`, `score`) | Opt-in via `enable_spans`; Unicode code point offsets |
+| Primitive | Plain meaning | Reported fields | Formula |
+|---|---|---|---|
+| `noul` | Yes/no certainty vs 50/50 | `noul`, `confidence`, `uncertain` | `confidence = \|2 * noul - 1\|` |
+| `choice` | Gap between top two labels | `choice`, `confidence`, `top2_margin`, `uncertain`, `probabilities` | `top2_margin = p1 - p2`; fallback `confidence = (N * p1 - 1) / (N - 1)` |
+| `score` | Expected value along ordered scale | `score`, `confidence`, `legend`, `uncertain`, `probabilities` | Weighted index `sum(i * p_i)` over ordered levels `0..L-1` |
+| `span` | Character-indexed phrase spans | `spans[]` (`label`, `text`, `start`, `end`, `score`) | Opt-in via `enable_spans`; Unicode code point offsets |
 
 Abstention precedence: question `min_confidence` overrides call `min_confidence`, which overrides the resolved tier `min_confidence`. If `x-roundhouse-warning` contains `uncalibrated`, `calibrated` is set to `false` in the tool response.
 

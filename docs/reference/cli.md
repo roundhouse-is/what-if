@@ -8,6 +8,11 @@ tags: [reference, cli, flags]
 
 # CLI reference
 
+The `what-if` binary serves both MCP hosts (`mcp`, `serve`) and direct shell workflows (`ask`, `compare`, `filter`, `eval`, `lint`, `rerank`, `models`, `doctor`, `init`). Persistent flags work across every subcommand, and exit codes distinguish normal matches, `fail` verdicts, and `uncertain` abstentions for shell scripting and hooks.
+
+> [!TIP]
+> Looking for runnable commands with captured terminal and JSON output? See [Usage examples and demos](../usage/examples.md).
+
 ## Persistent flags
 
 | Flag | Purpose |
@@ -40,10 +45,13 @@ tags: [reference, cli, flags]
 
 `--pack <name-or-path>` loads a Decision Pack from `pack_dirs` or an explicit `.toml`/`.json` path and is mutually exclusive with `--noul`, `--choice`, `--score`, `--span`, and `--questions-file`.
 
-`ask` and `compare` exit `2` when `--fail-uncertain` is set and any answer has `uncertain: true`. When `--fail-verdict` is set with a pack defining `pass_if`, `ask` and `compare` exit `1` on `"fail"` verdict and `2` on `"uncertain"` verdict. When `--span` (or a pack `span` question) is used on `ask` with a text `--state`, table output appends Unicode rune-offset span highlights (`NO_COLOR` and non-TTY safe).
+When `--span` (or a pack `span` question) is used on `ask` with a text `--state`, table output appends Unicode rune-offset span highlights (`NO_COLOR` and non-TTY safe).
 
-`filter` matches `grep` exit conventions: `0` when one or more items emit to `stdout`, `1` when zero items match cleanly, and `2` on input/upstream errors or when `--on-uncertain=fail` encounters an uncertain verdict.
+## Exit codes
 
-`eval` exits `0` when evaluation completes and all `--max-ece`, `--max-brier`, and `--min-coverage` gates pass, `1` on schema/parse/I/O errors, and `2` when any calibration or coverage gate is breached.
-
-`lint` exits `0` when no `error` findings occur (and no `warn` findings when `--strict` is set), `1` on parse/I/O errors, and `2` on lint failure; `Q008` `info` findings do not fail even under `--strict`.
+| Command | Exit `0` | Exit `1` | Exit `2` |
+|---|---|---|---|
+| `ask`, `compare` | Evaluation passed (`verdict=pass` if `--fail-verdict`) | Input/upstream error, or `--fail-verdict` received `"fail"` | `--fail-uncertain` saw `uncertain: true`, or `--fail-verdict` received `"uncertain"` |
+| `filter` | One or more items emitted to `stdout` (`grep` convention) | Zero items matched cleanly | Input/upstream error, or `--on-uncertain=fail` encountered uncertainty |
+| `eval` | Completed and all `--max-ece`, `--max-brier`, `--min-coverage` gates passed | Schema, parse, or I/O error | Calibration or coverage gate breached |
+| `lint` | Zero `error` findings (and zero `warn` under `--strict`; `Q008` `info` never fails) | Parse or I/O error | Lint failure |

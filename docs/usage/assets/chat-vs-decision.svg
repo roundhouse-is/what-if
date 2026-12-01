@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 324" width="640" height="324" role="img" aria-labelledby="t d">
+  <title id="t">Chat model vs decision model</title>
+  <desc id="d">Side-by-side comparison. Left, chat model: prompt and open generation writes prose or fragile JSON and guesses when unsure. Right, decision model with what-if: sends evidence and a typed question in one pass, scores closed answers with calibrated probabilities and confidence, and splits into confident true, uncertain, or confident false.</desc>
+  <style>
+    .panel { fill: #FFFFFF; stroke: #D6D3D1; stroke-width: 1; }
+    .us { fill: #EEF3F8; stroke: #0F5FA8; }
+    .k { font: 500 14px "IBM Plex Mono", ui-monospace, Menlo, monospace; fill: #716A65; }
+    .us-k { fill: #0B4F8C; }
+    .h { font: 600 22px "IBM Plex Sans", system-ui, sans-serif; fill: #1C1917; letter-spacing: -0.01em; }
+    .p { font: 400 15px "IBM Plex Sans", system-ui, sans-serif; fill: #57534E; }
+    .c { font: 400 14px "IBM Plex Mono", ui-monospace, Menlo, monospace; fill: #44403C; }
+    .rule { stroke: #E7E5E4; stroke-width: 1; }
+    .track { fill: #DCE5EF; }
+    .bar-ok { fill: #0F5FA8; }
+    .bar-dim { fill: #94A3B8; }
+    .ok { fill: #15803D; } .warn { fill: #A16207; } .crit { fill: #B91C1C; }
+    .o { font: 500 15px "IBM Plex Sans", system-ui, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #16161A; stroke: #3A3A40; }
+      .us { fill: #172230; stroke: #6CB0EC; }
+      .k { fill: #8E8E96; }
+      .us-k { fill: #93C5F2; }
+      .h { fill: #F4F4F5; }
+      .p { fill: #A1A1AA; }
+      .c { fill: #E4E4E7; }
+      .rule { stroke: #2A2A2F; }
+      .track { fill: #253344; }
+      .bar-ok { fill: #6CB0EC; }
+      .bar-dim { fill: #64748B; }
+      .ok { fill: #4ADE80; } .warn { fill: #FFD800; } .crit { fill: #F87171; }
+    }
+  </style>
+
+  <!-- 1 Chat model -->
+  <rect class="panel" x="0.5" y="0.5" width="295" height="323" rx="4"/>
+  <text class="k" x="22" y="34">1 · Chat model</text>
+  <text class="h" x="22" y="68">Writes prose to parse</text>
+  <text class="p" x="22" y="98">Prompt + open generation</text>
+  <text class="p" x="22" y="122">Generates tokens on every call</text>
+  <path class="warn" d="M22 158 l5 -10 l5 10 z"/>
+  <text class="o warn" x="40" y="158">When unsure, guesses anyway</text>
+  <line class="rule" x1="22" y1="194" x2="274" y2="194"/>
+  <text class="k" x="22" y="224">Output</text>
+  <text class="c" x="22" y="252">Free-form text or JSON</text>
+  <text class="p" x="22" y="278">Needs regex or schema checks</text>
+  <text class="p" x="22" y="302">No built-in confidence score</text>
+
+  <text class="k" x="320" y="166" text-anchor="middle">vs</text>
+
+  <!-- 2 Decision model -->
+  <rect class="panel us" x="344.5" y="0.5" width="295" height="323" rx="4"/>
+  <text class="k us-k" x="366" y="34">2 · Decision model + what-if</text>
+  <text class="h" x="366" y="68">Scores closed answers</text>
+  <text class="p" x="366" y="98">Evidence + typed question, 1 pass</text>
+
+  <text class="c" x="366" y="132">true</text>
+  <rect class="track" x="420" y="122" width="144" height="10" rx="2"/>
+  <rect class="bar-ok" x="420" y="122" width="135" height="10" rx="2"/>
+  <text class="c" x="574" y="132">0.94</text>
+
+  <text class="c" x="366" y="156">false</text>
+  <rect class="track" x="420" y="146" width="144" height="10" rx="2"/>
+  <rect class="bar-dim" x="420" y="146" width="9" height="10" rx="2"/>
+  <text class="c" x="574" y="156">0.06</text>
+
+  <text class="k us-k" x="366" y="180">confidence 0.88</text>
+  <line class="rule" x1="366" y1="194" x2="618" y2="194"/>
+
+  <circle class="ok" cx="372" cy="224" r="5"/>
+  <text class="o ok" x="386" y="229">Confident true: proceed</text>
+  <path class="warn" d="M367 265 l5 -10 l5 10 z"/>
+  <text class="o warn" x="386" y="265">Uncertain: retry or ask you</text>
+  <rect class="crit" x="367" y="290" width="10" height="10"/>
+  <text class="o crit" x="386" y="300">Confident false: skip or block</text>
+</svg>

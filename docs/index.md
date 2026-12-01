@@ -4,7 +4,20 @@ okf_version: "0.2"
 
 # what-if
 
-Documentation for `what-if`, an Apache-2.0 omni-modal decision MCP server and CLI built over standard System One (`POST /v1/systemone`), OpenAI Decisions (`POST /v1/decisions`), and rerank (`POST /v1/rerank`) endpoints.
+`what-if` is a single static Go binary (MCP server and CLI) that asks decision models closed questions about text, JSON, images, audio, video, or PDFs and returns calibrated probabilities and confidence scores in one pass. It talks over standard `POST /v1/systemone`, `POST /v1/decisions`, and `POST /v1/rerank` endpoints with zero vendor-specific request headers.
+
+> [!NOTE]
+> `what-if` runs no model weights inside its own process. Point it at Roundhouse, `llama.cpp`, `vLLM`, FastFlowLM, TypeSafe, OpenAI, OpenRouter, or Liquid AI.
+
+## Where to start
+
+| If you want to... | Read |
+|---|---|
+| Understand decision models, `noul`/`choice`/`score`/`span`, and how `what-if` works | [Overview](overview.md) |
+| Install the binary, run `what-if doctor`, and make your first CLI or MCP call | [Quickstart](usage/quickstart.md) |
+| Learn how confidence, `top2_margin`, and phrasing rules avoid silent drift | [Question design](usage/question-design.md) |
+| Wire an MCP host, save Decision Packs, and add agent or CI gates | [Integrations and hooks](usage/integrations.md) |
+| Browse runnable CLI, `filter`, VCR replay, `eval`, `lint`, and quorum outputs | [Usage examples and demos](usage/examples.md) |
 
 ## Sections
 

@@ -8,7 +8,17 @@ tags: [reference, mcp, schema, tools]
 
 # MCP tools reference
 
-All structured map and array arguments (`questions`, `items`, `scenarios`, `media`, `documents`) should be passed as native JSON objects or arrays. For compatibility with MCP clients that serialize dynamic objects as strings, valid JSON-encoded string equivalents are accepted as well.
+`what-if` exposes four MCP tools over `stdio` and Streamable HTTP (`/_/mcp`). All four accept the same closed question types (`noul`, `choice`, `score`, and opt-in `span`) and return calibrated probabilities alongside confidence and `uncertain` flags.
+
+| Tool | When to call it | Returns |
+|---|---|---|
+| `decide` | Gate a single `state` (with optional media) or filter/tag a batch of `items` | Calibrated `answers`, `confidence`, `top2_margin`, `uncertain` (or compact `matched` / `uncertain_ids` with `filter`) |
+| `what_if` | Compare 2 to 16 scenario patches or states against a baseline | Per-scenario answers, `deltas_vs_base`, `flips_vs_base`, and `sensitivity` leverage ranking |
+| `rerank` | Sort 1 to 256 search hits (strings or JSON objects) by fit | Relevance-sorted indices and scores (with chunked `noul` fallback if `/v1/rerank` is absent) |
+| `list_deciders` | Discover tiers, quorums, Decision Packs, and allowed media modes before calling | Configured `tiers`, `quorums`, `packs`, `lock_packs`/`lock_tiers`, `media`, and upstream models |
+
+> [!NOTE]
+> Pass structured map and array arguments (`questions`, `items`, `scenarios`, `media`, `documents`) as native JSON objects or arrays. For MCP clients that serialize dynamic objects as strings, valid JSON-encoded string equivalents are accepted as well.
 
 ## `decide`
 
@@ -32,10 +42,13 @@ Filter behavior (`filter` over `noul` questions):
 - `filter: "any"`: matches items where at least one `noul` question is confidently true; drops items where every `noul` question is confidently false; lists remaining borderline items in `uncertain_ids`.
 
 Question kinds:
-- `noul`: `{type: "noul", instructions, criteria?: {true?, false?}, min_confidence?}`
-- `choice`: `{type: "choice", instructions, criteria: map<opt, desc|null> (2..255), min_confidence?}`
-- `score`: `{type: "score", instructions, criteria: string[] (2..10, lowest first), min_confidence?}`
-- `span` (when `enable_spans = true`): `{type: "span", instructions, criteria: map<label, desc|null>}`
+
+| Type | Shape | Notes |
+|---|---|---|
+| `noul` | `{type: "noul", instructions, criteria?: {true?, false?}, min_confidence?}` | Yes/no probability in `[0, 1]` with `confidence = \|2p - 1\|` |
+| `choice` | `{type: "choice", instructions, criteria: map<opt, desc\|null> (2..255), min_confidence?}` | Mutually exclusive options; include `other` or `unknown` |
+| `score` | `{type: "score", instructions, criteria: string[] (2..10, lowest first), min_confidence?}` | Ordered rating scale returning weighted numeric `score` |
+| `span` | `{type: "span", instructions, criteria: map<label, desc\|null>}` | Extractive text spans when `enable_spans = true` |
 
 ## `what_if`
 
