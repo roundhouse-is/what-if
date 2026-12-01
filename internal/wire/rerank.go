@@ -57,6 +57,7 @@ func (c *Client) Rerank(ctx context.Context, target config.ResolvedTarget, query
 		if !ok {
 			return RerankReply{}, fmt.Errorf("vcr replay miss for %s (op=rerank, model=%s, docs=%d)", digest, target.Model, len(docs))
 		}
+		c.notifyCache("vcr_replay")
 		return reply, nil
 	}
 
@@ -72,6 +73,7 @@ func (c *Client) Rerank(ctx context.Context, target config.ResolvedTarget, query
 		if err := c.Cassette.RecordRerank(digest, target.Model, reply); err != nil {
 			return RerankReply{}, err
 		}
+		c.notifyCache("vcr_record")
 		return reply, nil
 	}
 
@@ -79,8 +81,10 @@ func (c *Client) Rerank(ctx context.Context, target config.ResolvedTarget, query
 		digest, err := ComputeRerankDigest(target, query, docs, topN, returnDocs)
 		if err == nil {
 			if reply, ok := c.Cache.GetRerank(digest); ok {
+				c.notifyCache("hit")
 				return reply, nil
 			}
+			c.notifyCache("miss")
 		}
 		reply, netErr := c.rerankNetwork(ctx, target, query, docs, topN, returnDocs)
 		if netErr != nil {
@@ -109,7 +113,7 @@ func (c *Client) rerankNetwork(ctx context.Context, target config.ResolvedTarget
 		ReturnDocuments: returnDocs,
 	}
 
-	resp, err := c.doJSON(ctx, "POST", urlStr, target.APIKey, reqBody)
+	resp, err := c.doJSON(withWireCallMeta(ctx, "rerank", target.Tier), "POST", urlStr, target.APIKey, reqBody)
 	if err == nil {
 		var parsed rerankWireResponse
 		if uerr := json.Unmarshal(resp.Body, &parsed); uerr != nil {

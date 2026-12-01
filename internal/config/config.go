@@ -83,6 +83,14 @@ type CacheConfig struct {
 	MaxBytes int64    `toml:"max_bytes"`
 }
 
+// TelemetryConfig configures opt-in Prometheus /_/metrics exposition and OTLP/HTTP JSON tracing.
+type TelemetryConfig struct {
+	MetricsEnabled       bool   `toml:"metrics_enabled"`
+	MetricsPublic        bool   `toml:"metrics_public"`
+	OTLPEndpoint         string `toml:"otlp_endpoint"`
+	PropagateTraceparent bool   `toml:"propagate_traceparent"`
+}
+
 // AuthConfig configures optional OAuth 2.1 resource server auth and caller upstream key pass-through.
 type AuthConfig struct {
 	Resource                      string   `toml:"resource"`
@@ -162,6 +170,7 @@ type Config struct {
 	ServerTokenFile          string                `toml:"server_token_file"`
 	Auth                     AuthConfig            `toml:"auth"`
 	Cache                    CacheConfig           `toml:"cache"`
+	Telemetry                TelemetryConfig       `toml:"telemetry"`
 	ModelOverride            string                `toml:"-"`
 	PackDirs                 []string              `toml:"pack_dirs"`
 	LockPacks                bool                  `toml:"lock_packs"`
@@ -515,7 +524,38 @@ func applyEnv(cfg *Config) error {
 	if err := applyWireStorageEnv(cfg); err != nil {
 		return err
 	}
+	if err := applyTelemetryEnv(cfg); err != nil {
+		return err
+	}
 
+	return nil
+}
+
+func applyTelemetryEnv(cfg *Config) error {
+	if v, ok := os.LookupEnv("WHAT_IF_METRICS_ENABLED"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_METRICS_ENABLED %q: %w", v, err)
+		}
+		cfg.Telemetry.MetricsEnabled = b
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_METRICS_PUBLIC"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_METRICS_PUBLIC %q: %w", v, err)
+		}
+		cfg.Telemetry.MetricsPublic = b
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_OTLP_ENDPOINT"); ok && strings.TrimSpace(v) != "" {
+		cfg.Telemetry.OTLPEndpoint = strings.TrimSpace(v)
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_PROPAGATE_TRACEPARENT"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid WHAT_IF_PROPAGATE_TRACEPARENT %q: %w", v, err)
+		}
+		cfg.Telemetry.PropagateTraceparent = b
+	}
 	return nil
 }
 
@@ -822,6 +862,22 @@ func (c *Config) Validate() error {
 	if c.Cache.MaxBytes == 0 {
 		c.Cache.MaxBytes = DefaultCacheMaxBytes
 	}
+	if err := c.Telemetry.validate(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (t *TelemetryConfig) validate() error {
+	t.OTLPEndpoint = strings.TrimSpace(t.OTLPEndpoint)
+	if t.OTLPEndpoint == "" {
+		return nil
+	}
+	u, err := url.Parse(t.OTLPEndpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("telemetry.otlp_endpoint must be an http/https URL with non-empty host, got %q", t.OTLPEndpoint)
+	}
+	t.OTLPEndpoint = strings.TrimRight(t.OTLPEndpoint, "/")
 	return nil
 }
 
@@ -1300,6 +1356,13 @@ func (c Config) Redacted() map[string]any {
 			"ttl":       c.Cache.TTL.String(),
 			"max_bytes": c.Cache.MaxBytes,
 		},
+		"telemetry": map[string]any{
+			"metrics_enabled":       c.Telemetry.MetricsEnabled,
+			"metrics_public":        c.Telemetry.MetricsPublic,
+			"otlp_enabled":          strings.TrimSpace(c.Telemetry.OTLPEndpoint) != "",
+			"otlp_endpoint":         redactURLCredentials(c.Telemetry.OTLPEndpoint),
+			"propagate_traceparent": c.Telemetry.PropagateTraceparent,
+		},
 		"auth": map[string]any{
 			"oauth_enabled":             c.Auth.OAuthEnabled(),
 			"resource":                  c.Auth.Resource,
@@ -1367,7 +1430,25 @@ func (c Config) collectSecrets() []string {
 	for _, tc := range c.Tiers {
 		add(tc.APIKey)
 	}
+	if u, err := url.Parse(c.Telemetry.OTLPEndpoint); err == nil && u.User != nil {
+		if pw, ok := u.User.Password(); ok {
+			add(pw)
+		}
+	}
 	return out
+}
+
+func redactURLCredentials(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return ""
+	}
+	u.User = nil
+	return u.String()
 }
 
 func firstNonEmpty(a, b string) string {

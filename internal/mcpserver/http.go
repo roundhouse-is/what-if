@@ -21,6 +21,7 @@ import (
 	"github.com/roundhouse-is/what-if/internal/auth"
 	"github.com/roundhouse-is/what-if/internal/config"
 	"github.com/roundhouse-is/what-if/internal/decide"
+	"github.com/roundhouse-is/what-if/internal/telemetry"
 	"github.com/roundhouse-is/what-if/internal/version"
 )
 
@@ -51,7 +52,29 @@ func NewHTTPHandler(svc *decide.Service) http.Handler {
 		verifier = auth.NewVerifier(svc.Cfg.Auth, svc.Cfg.ServerToken, nil)
 	}
 
-	mux.Handle("/_/mcp", wrapHTTPAuth(svc.Cfg, verifier, mcpHandler))
+	traceMiddleware := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := telemetry.WithIncomingTraceparent(r.Context(), r.Header.Get("Traceparent"))
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+
+	mux.Handle("/_/mcp", wrapHTTPAuth(svc.Cfg, verifier, traceMiddleware(mcpHandler)))
+
+	if svc.Cfg.Telemetry.MetricsEnabled {
+		var metricsHandler http.Handler
+		if svc.Metrics != nil {
+			metricsHandler = svc.Metrics
+		} else {
+			metricsHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeJSONError(w, http.StatusServiceUnavailable, "metrics_error", "metrics registry unavailable")
+			})
+		}
+		if !svc.Cfg.Telemetry.MetricsPublic {
+			metricsHandler = wrapHTTPAuth(svc.Cfg, verifier, metricsHandler)
+		}
+		mux.Handle("GET /_/metrics", metricsHandler)
+	}
 
 	if svc.Cfg.EnableMediaUpload {
 		var uploadHandler http.Handler
@@ -87,11 +110,14 @@ func ServeHTTP(ctx context.Context, svc *decide.Service, listenAddr string) erro
 	if svc.Cfg.EnableMediaUpload && !svc.Cfg.HTTPAuthEnabled() && !isLoopbackListen(listenAddr) {
 		return fmt.Errorf("refusing to serve enable_media_upload on non-loopback %s without HTTP authentication (server_token, auth, or passthrough)", listenAddr)
 	}
+	if err := svc.InitObservability(); err != nil {
+		return err
+	}
+	defer func() { _ = svc.Close() }()
 	if svc.Cfg.EnableMediaUpload {
 		if err := svc.InitUploadStore(); err != nil {
 			return err
 		}
-		defer func() { _ = svc.Close() }()
 	}
 	if !svc.Cfg.HTTPAuthEnabled() && !isLoopbackListen(listenAddr) {
 		fmt.Fprintf(os.Stderr, "what-if: warning: serving %s without HTTP authentication (server_token, auth, or passthrough)\n", listenAddr)

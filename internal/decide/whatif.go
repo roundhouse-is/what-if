@@ -13,6 +13,7 @@ import (
 
 	"github.com/roundhouse-is/what-if/internal/media"
 	"github.com/roundhouse-is/what-if/internal/pack"
+	"github.com/roundhouse-is/what-if/internal/telemetry"
 	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
@@ -140,7 +141,32 @@ type WhatIfResult struct {
 }
 
 // WhatIf evaluates 2 to 16 scenarios in bounded parallel and builds delta/flip comparisons.
-func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (WhatIfResult, error) {
+func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfResult, retErr error) {
+	ctx, endSpan := s.startOpSpan(ctx, "what_if", telemetry.SpanKindServer)
+	defer func() {
+		scCount := 0
+		if req.Scenarios != nil {
+			scCount = req.Scenarios.Len()
+		}
+		tierLabel := resOut.Tier
+		if resOut.Baseline != nil && resOut.Baseline.Answers != nil {
+			s.recordAnswersMetrics(resOut.Baseline.Tier, resOut.Baseline.Answers)
+		}
+		if resOut.Scenarios != nil {
+			for _, e := range resOut.Scenarios.Entries {
+				scTier := e.Value.Tier
+				if scTier == "" {
+					scTier = tierLabel
+				}
+				s.recordAnswersMetrics(scTier, e.Value.Answers)
+			}
+		}
+		if s.Metrics != nil {
+			s.Metrics.RecordRequest("what_if", tierLabel, retErr)
+		}
+		endSpan(tierLabel, resOut.Model, resolvePackLabel(req.Pack, req.PackSpec), scCount, false, retErr)
+	}()
+
 	if req.MinConfidence != nil && (*req.MinConfidence < 0 || *req.MinConfidence > 1) {
 		return WhatIfResult{}, fmt.Errorf("min_confidence must be in [0, 1], got %g", *req.MinConfidence)
 	}

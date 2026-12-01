@@ -22,6 +22,33 @@ const (
 	maxRetries       = 3
 )
 
+// ClientObserver receives cache events, upstream latency/retry telemetry, and traceparent headers.
+type ClientObserver struct {
+	OnCacheEvent      func(event string)
+	StartUpstreamSpan func(ctx context.Context, wireName, tier string) (context.Context, func(duration time.Duration, retries, statusCode int, err error))
+	Traceparent       func(ctx context.Context) string
+}
+
+type callMetaContextKey struct{}
+
+type wireCallMeta struct {
+	wireName string
+	tier     string
+}
+
+func withWireCallMeta(ctx context.Context, wireName, tier string) context.Context {
+	return context.WithValue(ctx, callMetaContextKey{}, wireCallMeta{wireName: wireName, tier: tier})
+}
+
+func wireCallMetaFromContext(ctx context.Context) wireCallMeta {
+	if ctx != nil {
+		if m, ok := ctx.Value(callMetaContextKey{}).(wireCallMeta); ok && m.wireName != "" {
+			return m
+		}
+	}
+	return wireCallMeta{wireName: "unknown"}
+}
+
 // Client performs standard HTTP calls to decision, rerank, and model endpoints.
 // It never emits vendor-specific request headers.
 type Client struct {
@@ -29,6 +56,13 @@ type Client struct {
 	MaxRetries int
 	Cassette   *Cassette
 	Cache      *DiskCache
+	Observer   *ClientObserver
+}
+
+func (c *Client) notifyCache(event string) {
+	if c != nil && c.Observer != nil && c.Observer.OnCacheEvent != nil {
+		c.Observer.OnCacheEvent(event)
+	}
 }
 
 // NewClient constructs a wire Client with the given default request timeout.
@@ -130,6 +164,7 @@ func (c *Client) Decide(ctx context.Context, target config.ResolvedTarget, ask A
 		if !ok {
 			return Reply{}, fmt.Errorf("vcr replay miss for %s (op=decide, model=%s, questions=[%s])", digest, target.Model, strings.Join(ask.Questions.Keys(), ","))
 		}
+		c.notifyCache("vcr_replay")
 		return reply, nil
 	}
 
@@ -145,6 +180,7 @@ func (c *Client) Decide(ctx context.Context, target config.ResolvedTarget, ask A
 		if err := c.Cassette.RecordDecide(digest, target.Model, reply.Meta.Wire, mediaDigests, reply); err != nil {
 			return Reply{}, err
 		}
+		c.notifyCache("vcr_record")
 		return reply, nil
 	}
 
@@ -152,8 +188,10 @@ func (c *Client) Decide(ctx context.Context, target config.ResolvedTarget, ask A
 		digest, _, err := ComputeDecideDigest(target, ask)
 		if err == nil {
 			if reply, ok := c.Cache.GetDecide(digest); ok {
+				c.notifyCache("hit")
 				return reply, nil
 			}
+			c.notifyCache("miss")
 		}
 		reply, netErr := c.decideNetwork(ctx, target, ask)
 		if netErr != nil {
@@ -170,6 +208,7 @@ func (c *Client) Decide(ctx context.Context, target config.ResolvedTarget, ask A
 
 func (c *Client) decideNetwork(ctx context.Context, target config.ResolvedTarget, ask Ask) (Reply, error) {
 	wireMode := selectWire(target.Wire, ask)
+	ctx = withWireCallMeta(ctx, wireMode, target.Tier)
 	switch wireMode {
 	case "systemone":
 		return c.sendSystemOne(ctx, target, ask)
@@ -216,7 +255,19 @@ func hasSpanQuestion(ask Ask) bool {
 	return false
 }
 
-func (c *Client) doJSON(ctx context.Context, method, fullURL, apiKey string, payload any) (httpResponse, error) {
+func (c *Client) doJSON(ctx context.Context, method, fullURL, apiKey string, payload any) (_ httpResponse, retErr error) {
+	meta := wireCallMetaFromContext(ctx)
+	started := time.Now()
+	retriesDone := 0
+	lastStatus := 0
+	if c.Observer != nil && c.Observer.StartUpstreamSpan != nil {
+		var finish func(duration time.Duration, retries, statusCode int, err error)
+		ctx, finish = c.Observer.StartUpstreamSpan(ctx, meta.wireName, meta.tier)
+		defer func() {
+			finish(time.Since(started), retriesDone, lastStatus, retErr)
+		}()
+	}
+
 	var bodyBytes []byte
 	if payload != nil {
 		var err error
@@ -235,7 +286,6 @@ func (c *Client) doJSON(ctx context.Context, method, fullURL, apiKey string, pay
 		retries = 0
 	}
 
-	started := time.Now()
 	for attempt := 0; attempt <= retries; attempt++ {
 		var bodyReader io.Reader
 		if bodyBytes != nil {
@@ -252,11 +302,17 @@ func (c *Client) doJSON(ctx context.Context, method, fullURL, apiKey string, pay
 		if strings.TrimSpace(apiKey) != "" {
 			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
 		}
+		if c.Observer != nil && c.Observer.Traceparent != nil {
+			if tp := strings.TrimSpace(c.Observer.Traceparent(ctx)); tp != "" {
+				req.Header.Set("Traceparent", tp)
+			}
+		}
 
 		resp, err := httpClient.Do(req)
 		if err != nil {
 			return httpResponse{}, fmt.Errorf("request %s: %w", fullURL, err)
 		}
+		lastStatus = resp.StatusCode
 		limited := io.LimitReader(resp.Body, maxResponseBytes+1)
 		raw, readErr := io.ReadAll(limited)
 		_ = resp.Body.Close()
@@ -268,6 +324,7 @@ func (c *Client) doJSON(ctx context.Context, method, fullURL, apiKey string, pay
 		}
 
 		if (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == 529) && attempt < retries {
+			retriesDone++
 			wait := retryDelay(resp.Header.Get("Retry-After"), attempt)
 			select {
 			case <-ctx.Done():

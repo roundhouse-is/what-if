@@ -787,3 +787,54 @@ func TestPackDirsAndLockPacksConfig(t *testing.T) {
 		t.Fatalf("expected empty EffectivePackDirs for WHAT_IF_PACK_DIRS=none, got %v", envNoneCfg.EffectivePackDirs())
 	}
 }
+
+func TestTelemetryConfigEnvValidationAndRedaction(t *testing.T) {
+	clearWhatIfEnv(t)
+	dir := t.TempDir()
+	tomlPath := filepath.Join(dir, "telemetry.toml")
+	if err := os.WriteFile(tomlPath, []byte(`
+[telemetry]
+metrics_enabled = true
+metrics_public = false
+otlp_endpoint = "https://user:secretpw@otel.example.com:4318/"
+propagate_traceparent = true
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load telemetry TOML: %v", err)
+	}
+	if !cfg.Telemetry.MetricsEnabled || cfg.Telemetry.MetricsPublic || !cfg.Telemetry.PropagateTraceparent {
+		t.Fatalf("unexpected telemetry flags: %+v", cfg.Telemetry)
+	}
+	if cfg.Telemetry.OTLPEndpoint != "https://user:secretpw@otel.example.com:4318" {
+		t.Fatalf("unexpected trimmed OTLPEndpoint: %q", cfg.Telemetry.OTLPEndpoint)
+	}
+	red := cfg.Redacted()["telemetry"].(map[string]any)
+	if red["otlp_endpoint"] != "https://otel.example.com:4318" {
+		t.Fatalf("expected credentials stripped in Redacted().telemetry: %+v", red)
+	}
+	san := cfg.SanitizeError(errors.New("push by user to https://user:secretpw@otel.example.com failed"))
+	if strings.Contains(san, "secretpw") || !strings.Contains(san, "push by user") {
+		t.Fatalf("SanitizeError should scrub OTLP password without over-redacting username prose: %q", san)
+	}
+
+	t.Setenv("WHAT_IF_METRICS_PUBLIC", "true")
+	t.Setenv("WHAT_IF_PROPAGATE_TRACEPARENT", "false")
+	t.Setenv("WHAT_IF_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+	envCfg, err := Load(tomlPath)
+	if err != nil {
+		t.Fatalf("Load telemetry env overrides: %v", err)
+	}
+	if !envCfg.Telemetry.MetricsPublic || envCfg.Telemetry.PropagateTraceparent || envCfg.Telemetry.OTLPEndpoint != "http://127.0.0.1:4318" {
+		t.Fatalf("unexpected telemetry config after env overrides: %+v", envCfg.Telemetry)
+	}
+
+	bad := Default()
+	bad.Telemetry.OTLPEndpoint = "ftp://collector:4318"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected error for non-http/https otlp_endpoint")
+	}
+}

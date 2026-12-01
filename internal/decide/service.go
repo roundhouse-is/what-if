@@ -17,6 +17,7 @@ import (
 	"github.com/roundhouse-is/what-if/internal/config"
 	"github.com/roundhouse-is/what-if/internal/media"
 	"github.com/roundhouse-is/what-if/internal/pack"
+	"github.com/roundhouse-is/what-if/internal/telemetry"
 	"github.com/roundhouse-is/what-if/internal/wire"
 )
 
@@ -47,6 +48,8 @@ type Service struct {
 	Wire            *wire.Client
 	FFmpegAvailable bool
 	Packs           *pack.Registry
+	Metrics         *telemetry.Registry
+	Tracer          *telemetry.Tracer
 }
 
 // NewService constructs a Service wired with default media loader and HTTP client from cfg.
@@ -66,7 +69,7 @@ func NewService(cfg config.Config) *Service {
 			AllowedModalities: allowedMods,
 		}
 	}
-	return &Service{
+	svc := &Service{
 		Cfg:             cfg,
 		FFmpegAvailable: ffErr == nil,
 		Loader: media.Loader{
@@ -81,9 +84,12 @@ func NewService(cfg config.Config) *Service {
 				Timeout: cfg.FFmpegTimeout.Duration,
 			},
 		},
-		Wire:  wire.NewClient(cfg.Timeout.Duration),
-		Packs: pack.EmptyRegistry(),
+		Wire:    wire.NewClient(cfg.Timeout.Duration),
+		Packs:   pack.EmptyRegistry(),
+		Metrics: telemetry.NewRegistry(),
 	}
+	svc.bindWireObserver()
+	return svc
 }
 
 // InitPacks loads decision packs from configured directories into s.Packs.
@@ -145,6 +151,13 @@ func (s *Service) Close() error {
 		if err := s.Wire.Close(); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if s.Tracer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := s.Tracer.Shutdown(ctx); err != nil {
+			errs = append(errs, err)
+		}
+		cancel()
 	}
 	return errors.Join(errs...)
 }
@@ -214,7 +227,52 @@ type BatchDecideResult struct {
 
 // Decide evaluates either one state (+ optional media) or a batch of items.
 // Returned bool is true when batch items mode ran.
-func (s *Service) Decide(ctx context.Context, req DecideRequest) (*DecideResult, *BatchDecideResult, error) {
+func (s *Service) Decide(ctx context.Context, req DecideRequest) (singleOut *DecideResult, batchOut *BatchDecideResult, retErr error) {
+	isBatch := req.Items != nil && req.Items.Len() > 0
+	opName := "decide"
+	if isBatch {
+		opName = "decide_batch"
+	}
+	ctx, endSpan := s.startOpSpan(ctx, opName, telemetry.SpanKindServer)
+	defer func() {
+		var (
+			tierLabel string
+			modelName string
+			escalated bool
+			itemsN    int
+		)
+		switch {
+		case batchOut != nil:
+			tierLabel = batchOut.Tier
+			modelName = batchOut.Model
+			escalated = batchOut.Meta.EscalatedCount > 0
+			itemsN = batchOut.Meta.ItemCount
+			if batchOut.Results != nil {
+				for _, entry := range batchOut.Results.Entries {
+					itemTier := entry.Value.Tier
+					if itemTier == "" {
+						itemTier = tierLabel
+					}
+					s.recordAnswersMetrics(itemTier, entry.Value.Answers)
+				}
+			}
+			if batchOut.Matched != nil {
+				for _, entry := range batchOut.Matched.Entries {
+					s.recordAnswersMetrics(tierLabel, entry.Value.Answers)
+				}
+			}
+		case singleOut != nil:
+			tierLabel = singleOut.Tier
+			modelName = singleOut.Model
+			escalated = singleOut.Meta.Escalated
+			s.recordAnswersMetrics(tierLabel, singleOut.Answers)
+		}
+		if s.Metrics != nil {
+			s.Metrics.RecordRequest(opName, tierLabel, retErr)
+		}
+		endSpan(tierLabel, modelName, resolvePackLabel(req.Pack, req.PackSpec), itemsN, escalated, retErr)
+	}()
+
 	if req.MinConfidence != nil && (*req.MinConfidence < 0 || *req.MinConfidence > 1) {
 		return nil, nil, fmt.Errorf("min_confidence must be in [0, 1], got %g", *req.MinConfidence)
 	}
@@ -248,7 +306,7 @@ func (s *Service) Decide(ctx context.Context, req DecideRequest) (*DecideResult,
 	}
 	effReq.Filter = filterMode
 
-	if effReq.Items != nil && effReq.Items.Len() > 0 {
+	if isBatch {
 		batch, err := s.decideBatch(ctx, effReq)
 		if err != nil {
 			return nil, nil, err
@@ -764,7 +822,20 @@ func NormalizeRerankDocuments(rawDocs []json.RawMessage) ([]string, error) {
 }
 
 // Rerank ranks candidate documents against query via /v1/rerank or noul fallback.
-func (s *Service) Rerank(ctx context.Context, query string, docs []string, topN *int, returnDocs bool, model string) (wire.RerankReply, error) {
+func (s *Service) Rerank(ctx context.Context, query string, docs []string, topN *int, returnDocs bool, model string) (replyOut wire.RerankReply, retErr error) {
+	ctx, endSpan := s.startOpSpan(ctx, "rerank", telemetry.SpanKindServer)
+	var resolvedTier string
+	defer func() {
+		tierLabel := replyOut.Tier
+		if tierLabel == "" {
+			tierLabel = resolvedTier
+		}
+		if s.Metrics != nil {
+			s.Metrics.RecordRequest("rerank", tierLabel, retErr)
+		}
+		endSpan(tierLabel, replyOut.Model, "", len(docs), false, retErr)
+	}()
+
 	if query == "" {
 		return wire.RerankReply{}, errors.New("query must not be empty")
 	}
@@ -778,6 +849,7 @@ func (s *Service) Rerank(ctx context.Context, query string, docs []string, topN 
 	if err != nil {
 		return wire.RerankReply{}, err
 	}
+	resolvedTier = target.Tier
 	return s.Wire.Rerank(ctx, target, query, docs, topN, returnDocs)
 }
 

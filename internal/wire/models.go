@@ -9,6 +9,7 @@ import (
 // ListModels discovers decision-capable models from GET /v1/models, falling back to
 // GET /typesafe/v1/models and GET /v1/systemone/models when unavailable.
 func (c *Client) ListModels(ctx context.Context, baseURL, apiKey string) ([]ModelInfo, error) {
+	ctx = withWireCallMeta(ctx, "models", "")
 	urlStr, err := endpointURL(baseURL, "/v1/models")
 	if err != nil {
 		return nil, err

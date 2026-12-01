@@ -167,6 +167,10 @@ func loadService(flags *PersistentFlags) (*decide.Service, error) {
 		_ = svc.Close()
 		return nil, err
 	}
+	if err := svc.InitObservability(); err != nil {
+		_ = svc.Close()
+		return nil, err
+	}
 	return svc, nil
 }
 
