@@ -25,6 +25,38 @@ what-if init --client config-toml
 what-if init --client mcp-json --doctor > mcp.json
 ```
 
+Sample `stdout` for `what-if init --client claude-code` (all secrets referenced via environment variables):
+
+```json
+{
+  "mcpServers": {
+    "what-if": {
+      "args": [
+        "mcp"
+      ],
+      "command": "what-if",
+      "env": {
+        "WHAT_IF_API_KEY": "${WHAT_IF_API_KEY}",
+        "WHAT_IF_BASE_URL": "http://127.0.0.1:7700"
+      }
+    }
+  }
+}
+```
+
+Sample `stderr` diagnostics when `--doctor` is combined with `init`:
+
+```text
+CHECK             STATUS  DETAIL
+config            ok      source=config.toml wire=auto base_url=http://127.0.0.1:7700
+api_key           ok      configured (redacted)
+auth              ok      modes=static
+media_roots       ok      1 root(s) verified
+media_modalities  ok      modalities=image,audio,video,file transports=local
+ffmpeg            warn    not found (WAV audio and images work; MP3/FLAC/OGG transcoding disabled)
+upstream          ok      http://127.0.0.1:7700 reachable (3 decision model(s))
+```
+
 Pass `--write` to merge atomically into an existing JSON (`claude-code`, `claude-desktop`, `cursor`, `opencode`, `mcp-json`) or TOML (`codex`) config while preserving sibling entries and writing a `0600` `.bak` backup. Files containing `.jsonc` comments (`//` or `/*`) are refused untouched so comments are never stripped.
 
 ## Fail-closed `PreToolUse` agent safety gate

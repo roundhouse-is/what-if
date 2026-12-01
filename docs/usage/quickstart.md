@@ -91,3 +91,15 @@ what-if ask \
   --choice "team=Route the ticket|billing:Invoices and charges,support:Product help,other:Anything else" \
   --score "tone=Assess politeness|rude,neutral,polite"
 ```
+
+Sample output:
+
+```text
+model=clef-flash  tier=fast  calibrated=true  tokens=64  latency=2.4ms
+ID      TYPE    ANSWER           CONFIDENCE  UNCERTAIN
+urgent  noul    true (p=0.935)   0.870       false
+team    choice  billing          0.910       false
+tone    score   neutral (1.120)  0.880       false
+```
+
+See [Integrations and hooks](integrations.md) to generate client snippets with `what-if init`, and [Usage examples and demos](examples.md) for tier cascading, `compare`, `filter`, `--span`, Decision Packs, quorums, `eval`, `lint`, VCR cassettes, and telemetry examples.

@@ -1,5 +1,6 @@
 # December 2026
 
+* **Documentation**: [Add usage examples and captured CLI/MCP demo outputs](01-add-usage-examples-and-demos.md) - Added end-to-end walkthroughs and sanitized demo outputs for CLI, Decision Packs, quorums, calibration, `what-if init`, and observability.
 * **Feature**: [Add opt-in quorum consensus, what-if init, and hook/CI recipes](01-add-quorum-and-onboarding.md) - Added `[quorums.<name>]` multi-model consensus (`quorum:<name>`, normalized JSD, `require_calibrated`), secret-free `what-if init` host/config generators, fail-closed `pre-tool-use`/`pre-commit`/`github-actions` recipes, and `docs/usage/integrations.md`.
 * **Feature**: [Add Decision Packs, telemetry metrics/traces, and audit ledger](01-add-packs-telemetry-and-audit.md) - Added TOML/JSON Decision Packs (`pack://<name>`, `lock_packs`, Kleene `when`/`pass_if`, 2-stage batch funnels), Prometheus `/_/metrics` with OTLP/HTTP JSON tracing (`telemetry.*`), and opt-in `0600` NDJSON decision audit ledger (`audit.*`).
 * **Feature**: [Add VCR cassettes, wire cache, calibration eval, and question linter](01-add-vcr-cache-eval-and-lint.md) - Added wire-layer VCR record/replay (`--record`/`--replay`), opt-in `os.OpenRoot` response caching (`[cache]` / `--no-cache`), streaming golden-set calibration evaluation (`what-if eval`), and static/semantic question linting (`what-if lint`).
