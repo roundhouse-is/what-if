@@ -25,7 +25,7 @@ RUN GOARCH="${TARGETARCH:-$(go env GOARCH)}" CGO_ENABLED=0 GOOS="${TARGETOS}" \
     -o /out/what-if ./cmd/what-if && \
     mkdir -p /out/tmp && chmod 1777 /out/tmp
 
-FROM docker.io/library/alpine:3.24 AS omni
+FROM docker.io/library/alpine:3.25 AS omni
 
 ARG VERSION=dev
 
