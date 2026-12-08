@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.1](https://github.com/roundhouse-is/what-if/compare/v0.5.0...v0.5.1) (2026-12-08)
+
+
+### Documentation
+
+* rework guides with visuals and callouts ([b556126](https://github.com/roundhouse-is/what-if/commit/b55612604c6a052b6deeb5be87da5e201a035ae0))
+* use git log in filter usage example ([38de713](https://github.com/roundhouse-is/what-if/commit/38de7132d615c0279a17e77b4d5a803a77828136))
+
+
+### Build
+
+* **deps:** bump library/alpine from 3.24 to 3.25 ([644d992](https://github.com/roundhouse-is/what-if/commit/644d99269f4968c600e1ebd01a03b74ee204b651))
+
 ## [0.5.0](https://github.com/roundhouse-is/what-if/compare/v0.4.0...v0.5.0) (2026-12-01)
 
 
