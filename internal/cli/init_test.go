@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/skills"
 )
 
 func TestInitClientsZeroSecretsAndValidOutput(t *testing.T) {
@@ -306,5 +308,255 @@ func TestInitDoctorStreamIsolationAndRecipes(t *testing.T) {
 	confCmd.SetArgs([]string{"init", "--client", clientMCPJSON, "--recipe", recipePreToolUse})
 	if err := confCmd.Execute(); err == nil {
 		t.Fatal("expected error combining --client and --recipe")
+	}
+}
+
+func TestInitSkillStdoutWriteForceAndConflicts(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const (
+		apiSecret    = "secret-api-skill-do-not-emit"
+		serverSecret = "secret-server-skill-do-not-emit"
+	)
+	t.Setenv("WHAT_IF_API_KEY", apiSecret)
+	t.Setenv("WHAT_IF_SERVER_TOKEN", serverSecret)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"clef-flash","caps":{"decision":true}}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("base_url = \""+upstream.URL+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	wantSkillMD, err := fs.ReadFile(skills.FS, "what-if/SKILL.md")
+	if err != nil {
+		t.Fatalf("read embedded SKILL.md: %v", err)
+	}
+
+	// 1. stdout emits exact SKILL.md, zero secrets, and isolates --doctor output to stderr.
+	cmd := NewRootCmd()
+	var out, errBuf bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errBuf)
+	cmd.SetArgs([]string{"--config", cfgPath, "init", "--skill", "--doctor"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("init --skill --doctor failed: %v\nstderr=%s", err, errBuf.String())
+	}
+	if out.String() != string(wantSkillMD) {
+		t.Fatalf("stdout mismatch for init --skill")
+	}
+	for _, secret := range []string{apiSecret, serverSecret} {
+		if strings.Contains(out.String(), secret) || strings.Contains(errBuf.String(), secret) {
+			t.Fatalf("init --skill leaked secret %q", secret)
+		}
+	}
+	if !strings.Contains(errBuf.String(), "upstream") || !strings.Contains(errBuf.String(), "reachable") {
+		t.Fatalf("expected doctor output on stderr, got:\n%s", errBuf.String())
+	}
+
+	// 2. --write --output installs full embedded skill tree with 0644 permissions.
+	targetDir := filepath.Join(dir, "custom", "what-if")
+	wcmd := NewRootCmd()
+	wcmd.SetArgs([]string{"init", "--skill", "--write", "--output", targetDir})
+	if err := wcmd.Execute(); err != nil {
+		t.Fatalf("init --skill --write failed: %v", err)
+	}
+	wantRelFiles := []string{
+		"SKILL.md",
+		filepath.Join("references", "cli-workflows.md"),
+		filepath.Join("references", "packs-and-quorums.md"),
+	}
+	for _, rel := range wantRelFiles {
+		wantData, rerr := fs.ReadFile(skills.FS, "what-if/"+filepath.ToSlash(rel))
+		if rerr != nil {
+			t.Fatalf("read embedded %s: %v", rel, rerr)
+		}
+		gotPath := filepath.Join(targetDir, rel)
+		gotData, rerr := os.ReadFile(gotPath)
+		if rerr != nil {
+			t.Fatalf("read installed %s: %v", gotPath, rerr)
+		}
+		if !bytes.Equal(gotData, wantData) {
+			t.Fatalf("content mismatch for %s", rel)
+		}
+		info, serr := os.Stat(gotPath)
+		if serr != nil {
+			t.Fatalf("stat %s: %v", gotPath, serr)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
+			t.Fatalf("expected 0644 on %s, got %v", gotPath, info.Mode().Perm())
+		}
+	}
+
+	// Default install path writes the full embedded tree to .agents/skills/what-if relative to CWD.
+	defaultWork := t.TempDir()
+	t.Chdir(defaultWork)
+	dcmd := NewRootCmd()
+	dcmd.SetArgs([]string{"init", "--skill", "--write"})
+	if err := dcmd.Execute(); err != nil {
+		t.Fatalf("init --skill --write (default path) failed: %v", err)
+	}
+	for _, rel := range wantRelFiles {
+		wantData, rerr := fs.ReadFile(skills.FS, "what-if/"+filepath.ToSlash(rel))
+		if rerr != nil {
+			t.Fatalf("read embedded %s: %v", rel, rerr)
+		}
+		defaultPath := filepath.Join(defaultWork, ".agents", "skills", "what-if", rel)
+		gotDefault, rerr := os.ReadFile(defaultPath)
+		if rerr != nil || !bytes.Equal(gotDefault, wantData) {
+			t.Fatalf("default skill install mismatch for %s: err=%v", rel, rerr)
+		}
+	}
+
+	// 3. All-or-nothing refusal when any target file already exists without --force.
+	partialDir := filepath.Join(dir, "partial")
+	existingRef := filepath.Join(partialDir, "references", "cli-workflows.md")
+	if err := os.MkdirAll(filepath.Dir(existingRef), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origRef := []byte("custom user reference\n")
+	if err := os.WriteFile(existingRef, origRef, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pcmd := NewRootCmd()
+	pcmd.SetArgs([]string{"init", "--skill", "--write", "--output", partialDir})
+	if err := pcmd.Execute(); err == nil {
+		t.Fatal("expected init --skill --write without --force to fail when reference already exists")
+	}
+	afterRef, err := os.ReadFile(existingRef)
+	if err != nil || !bytes.Equal(afterRef, origRef) {
+		t.Fatalf("existing file was modified on refusal: err=%v data=%q", err, string(afterRef))
+	}
+	if _, err := os.Stat(filepath.Join(partialDir, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected SKILL.md not to be written on all-or-nothing refusal, stat err=%v", err)
+	}
+
+	// 4. --force replaces modified file and writes 0600 .bak backup.
+	skillPath := filepath.Join(targetDir, "SKILL.md")
+	modified := []byte("modified local skill\n")
+	if err := os.WriteFile(skillPath, modified, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fcmd := NewRootCmd()
+	fcmd.SetArgs([]string{"init", "--skill", "--write", "--force", "--output", targetDir})
+	if err := fcmd.Execute(); err != nil {
+		t.Fatalf("init --skill --write --force failed: %v", err)
+	}
+	restored, err := os.ReadFile(skillPath)
+	if err != nil || !bytes.Equal(restored, wantSkillMD) {
+		t.Fatalf("expected SKILL.md restored by --force, err=%v", err)
+	}
+	bakData, err := os.ReadFile(skillPath + ".bak")
+	if err != nil || !bytes.Equal(bakData, modified) {
+		t.Fatalf("backup mismatch for SKILL.md.bak: err=%v data=%q", err, string(bakData))
+	}
+	bakInfo, err := os.Stat(skillPath + ".bak")
+	if err != nil {
+		t.Fatalf("stat SKILL.md.bak: %v", err)
+	}
+	if runtime.GOOS != "windows" && bakInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 on SKILL.md.bak, got %v", bakInfo.Mode().Perm())
+	}
+
+	// 4b. Pre-flight catches dangling symlinks, .bak directory collisions, and non-directory parents without partial writes.
+	if runtime.GOOS != "windows" {
+		symlinkDir := filepath.Join(dir, "dangling-symlink")
+		if err := os.MkdirAll(symlinkDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		danglingPath := filepath.Join(symlinkDir, "SKILL.md")
+		if err := os.Symlink(filepath.Join(dir, "does-not-exist"), danglingPath); err != nil {
+			t.Fatal(err)
+		}
+		scmd := NewRootCmd()
+		scmd.SetArgs([]string{"init", "--skill", "--write", "--output", symlinkDir})
+		if err := scmd.Execute(); err == nil {
+			t.Fatal("expected init --skill --write to refuse dangling symlink")
+		}
+		if info, lerr := os.Lstat(danglingPath); lerr != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("dangling symlink should remain untouched, lerr=%v info=%v", lerr, info)
+		}
+
+		realTarget := filepath.Join(dir, "real-skill-dir")
+		if err := os.MkdirAll(realTarget, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		linkTarget := filepath.Join(dir, "link-skill-dir")
+		if err := os.Symlink(realTarget, linkTarget); err != nil {
+			t.Fatal(err)
+		}
+		lcmd := NewRootCmd()
+		lcmd.SetArgs([]string{"init", "--skill", "--write", "--output", linkTarget})
+		if err := lcmd.Execute(); err == nil {
+			t.Fatal("expected init --skill --write to refuse symlink output directory")
+		}
+		if _, err := os.Stat(filepath.Join(realTarget, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected symlink target directory not to be modified, stat err=%v", err)
+		}
+	}
+
+	bakCollisionDir := filepath.Join(dir, "bak-collision")
+	refFile := filepath.Join(bakCollisionDir, "references", "cli-workflows.md")
+	if err := os.MkdirAll(refFile+".bak", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origRef2 := []byte("keep me\n")
+	if err := os.WriteFile(refFile, origRef2, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bcmd := NewRootCmd()
+	bcmd.SetArgs([]string{"init", "--skill", "--write", "--force", "--output", bakCollisionDir})
+	if err := bcmd.Execute(); err == nil {
+		t.Fatal("expected init --skill --write --force to fail when .bak path is a directory")
+	}
+	if _, err := os.Stat(filepath.Join(bakCollisionDir, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected SKILL.md not to be written when .bak pre-flight fails, stat err=%v", err)
+	}
+
+	parentFileDir := filepath.Join(dir, "parent-file")
+	if err := os.MkdirAll(parentFileDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parentFileDir, "references"), []byte("not a dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pfcmd := NewRootCmd()
+	pfcmd.SetArgs([]string{"init", "--skill", "--write", "--output", parentFileDir})
+	if err := pfcmd.Execute(); err == nil {
+		t.Fatal("expected init --skill --write to fail when references/ is a regular file")
+	}
+	if _, err := os.Stat(filepath.Join(parentFileDir, "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected SKILL.md not to be written when parent dir pre-flight fails, stat err=%v", err)
+	}
+
+	// 5. Conflict and invalid path checks.
+	regularFile := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(regularFile, []byte("file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirCollision := filepath.Join(dir, "dir-collision")
+	if err := os.MkdirAll(filepath.Join(dirCollision, "SKILL.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "--skill", "--client", clientMCPJSON},
+		{"init", "--skill", "--recipe", recipePreToolUse},
+		{"init", "--skill", "--transport", "http"},
+		{"init", "--skill", "--write", "--output", regularFile},
+		{"init", "--skill", "--write", "--force", "--output", dirCollision},
+	} {
+		ecmd := NewRootCmd()
+		ecmd.SetArgs(args)
+		if err := ecmd.Execute(); err == nil {
+			t.Fatalf("expected error for args %v", args)
+		}
 	}
 }
