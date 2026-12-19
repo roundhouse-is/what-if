@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -154,7 +155,85 @@ func sanitizeReplyForStorage(reply Reply) Reply {
 	stored := reply
 	stored.Meta.Endpoint = sanitizeMetaEndpoint(reply.Meta.Endpoint)
 	stored.Meta.CacheHit = false
+	if reply.Answers != nil {
+		hasSpans := false
+		for _, entry := range reply.Answers.Entries {
+			if len(entry.Value.Spans) > 0 {
+				hasSpans = true
+				break
+			}
+		}
+		if hasSpans {
+			clonedAnswers := NewOrderedMap[Answer]()
+			for _, entry := range reply.Answers.Entries {
+				a := entry.Value
+				if len(a.Spans) > 0 {
+					spans := slices.Clone(a.Spans)
+					for i := range spans {
+						spans[i].Text = ""
+					}
+					a.Spans = spans
+				}
+				clonedAnswers.Set(entry.Key, a)
+			}
+			stored.Answers = clonedAnswers
+		}
+	}
 	return stored
+}
+
+func rehydrateReplySpans(reply Reply, ask Ask) Reply {
+	if !ask.HasState || reply.Answers == nil {
+		return reply
+	}
+	stateStr, ok := ask.State.(string)
+	if !ok {
+		return reply
+	}
+	needsRehydrate := false
+	for _, entry := range reply.Answers.Entries {
+		for _, sp := range entry.Value.Spans {
+			if sp.Text == "" && sp.Start >= 0 && sp.Start <= sp.End {
+				needsRehydrate = true
+				break
+			}
+		}
+		if needsRehydrate {
+			break
+		}
+	}
+	if !needsRehydrate {
+		return reply
+	}
+	runes := []rune(stateStr)
+	runeLen := int64(len(runes))
+	clonedAnswers := NewOrderedMap[Answer]()
+	changed := false
+	for _, entry := range reply.Answers.Entries {
+		a := entry.Value
+		if len(a.Spans) > 0 {
+			var spans []Span
+			for i, sp := range a.Spans {
+				if sp.Text == "" && sp.Start >= 0 && sp.Start <= sp.End && sp.End <= runeLen {
+					if spans == nil {
+						spans = slices.Clone(a.Spans)
+					}
+					spans[i].Text = string(runes[sp.Start:sp.End])
+					changed = true
+				}
+			}
+			if spans != nil {
+				a.Spans = spans
+			}
+		}
+		clonedAnswers.Set(entry.Key, a)
+	}
+	if !changed {
+		return reply
+	}
+	out := reply
+	out.Answers = clonedAnswers
+	return out
 }
 
 func sanitizeRerankForStorage(reply RerankReply) RerankReply {
