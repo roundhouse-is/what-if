@@ -203,11 +203,20 @@ func parseOpenAIReply(body []byte, questions *OrderedMap[Question]) (Reply, erro
 	for i, a := range raw.Answers {
 		key := a.Name
 		var q Question
-		if questions != nil && i < len(questions.Entries) {
-			if key == "" {
+		if questions != nil {
+			if key != "" {
+				foundQ, ok := questions.Get(key)
+				if !ok {
+					return Reply{}, fmt.Errorf("upstream returned answer for unknown question %q", key)
+				}
+				q = foundQ
+			} else if i < len(questions.Entries) {
 				key = questions.Entries[i].Key
+				q = questions.Entries[i].Value
 			}
-			q = questions.Entries[i].Value
+		}
+		if _, exists := answers.Get(key); exists {
+			return Reply{}, fmt.Errorf("upstream returned duplicate answer for question %q", key)
 		}
 
 		switch a.Type {
