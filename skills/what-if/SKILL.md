@@ -1,21 +1,21 @@
 ---
 name: what-if
-description: Use after search or retrieval to filter, tag, or rerank results, before acting to gate decisions, to inspect media and counterfactual variants, or to author, lint, and calibrate what-if decision packs and CLI workflows.
+description: Use when triaging, classifying, filtering, or reranking batches of search results, logs, commits, diffs, or records after search or retrieval without loading them all into context; inspecting images, screenshots, audio, video, or PDFs out-of-band by path or URL; comparing 2 to 16 plans, patches, or configs side-by-side; running .what-if/packs Decision Packs or multi-model quorum second opinions before high-stakes changes; or authoring, linting, calibrating, and wiring what-if CLI workflows. Not for single short text checks deterministic code can verify directly.
 ---
 
 # what-if Agent Skill
 
-Use `what-if` after search or retrieval to filter, tag, or rank many candidates, before acting to gate risky steps, or to inspect media and counterfactual scenarios (`what_if`) via calibrated decision models (`noul`, `choice`, `score`, or `span`).
+Offload bulk filtering, classification, scoring, out-of-band media inspection, side-by-side plan comparisons, and calibrated `.what-if/packs` or multi-model `quorum` gates to `what-if` instead of reading every candidate in-context or self-estimating confidence.
 
 ## When to call `what-if`
 
-| Moment in agent work | Tool & pattern | What you get back |
+| Moment in agent work | Tool & pattern | Why call it |
 |---|---|---|
-| **Post-search / retrieval** | `rerank` (`top_n`, `return_documents: false`) or `decide` (`items` + `filter`) | Top-scoring hits or compact `matched` + `uncertain_ids` without reading every full page |
-| **Batch triage / routing** | `decide` with `items` (structured JSON objects) + optional `filter: "all" \| "any"` | Parallel `noul`/`choice`/`score` answers; `filter` drops confident mismatches |
-| **Pre-action gate** | `decide` over `state` with `noul` and `choice` checks | Calibrated probabilities, `confidence`, `top2_margin`, and `uncertain` |
-| **Choosing between variants** | `what_if` with `base_state` + 2..16 `scenarios` | Cross-scenario ranking, `max_delta`, and choice `flipped` flags |
-| **Media check** | `decide` with out-of-band `media` paths/handles | Inspection of image, audio, video, or PDF without loading base64 into context |
+| **Bulk post-search / retrieval** (batches of hits, logs, commits, records) | `rerank` (`top_n`, `return_documents: false`) or `decide` (`items` + `filter: "all" \| "any"`) | Top-scoring indices or compact `matched` + `uncertain_ids` without flooding context |
+| **Batch classification / scoring** | `decide` with `items` (structured JSON objects) | Parallel yes/no (`noul`), class (`choice`), severity (`score`), or `span` (when enabled) tags in one call |
+| **Out-of-band media / file check** | `decide` with `media` paths, `media://<id>` handles, or allowlisted `https://` URLs | Inspect image, screenshot, audio, video, or PDF without loading binary/base64 into context |
+| **Comparing 2..16 plans, configs, or patches** | `what_if` with `base_state` + `scenarios` | Side-by-side `deltas_vs_base`, choice `flipped` flags, and `sensitivity` rankings |
+| **Policy gate or calibrated second opinion** | `decide` with `pack: "<name>"` (`.what-if/packs/`) or `model: "quorum:<name>"` | Calibrated probabilities, `confidence`, `top2_margin`, `uncertain`, `pack.verdict`, and multi-model consensus an LLM cannot self-estimate |
 
 ## Core rules
 
