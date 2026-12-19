@@ -70,6 +70,7 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_SERVER_TOKEN` | empty | Optional bearer token guarding HTTP `/_/mcp` |
 | `WHAT_IF_SERVER_TOKEN_FILE` | empty | Path to file containing HTTP `/_/mcp` static bearer token |
 | `WHAT_IF_AUTH_RESOURCE` | empty | Explicit RFC 9728 `resource` URL (defaults from request host when unset) |
+| `WHAT_IF_AUTH_TRUST_PROXY_HEADERS` | `false` | Trust `X-Forwarded-Proto: https` when deriving RFC 9728 OAuth resource URLs (set only behind a trusted reverse proxy) |
 | `WHAT_IF_AUTH_ISSUER` | empty | Expected `iss` claim and RFC 8414 / OIDC discovery base URL |
 | `WHAT_IF_AUTH_AUTHORIZATION_SERVERS` | empty | Comma-separated Authorization Server URLs advertised in RFC 9728 metadata |
 | `WHAT_IF_AUTH_JWKS_URI` | empty | Explicit JWKS endpoint for local asymmetric JWT verification (`RS*`/`PS*`/`ES*`/`EdDSA`) |

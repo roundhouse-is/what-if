@@ -153,7 +153,7 @@ func protectedResourceMetadataHandler(cfg config.AuthConfig) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resourceURL := strings.TrimSpace(cfg.Resource)
 		if resourceURL == "" {
-			resourceURL = deriveRequestResourceURL(r, "/_/mcp")
+			resourceURL = deriveRequestResourceURL(r, "/_/mcp", cfg.TrustProxyHeaders)
 		}
 		meta := auth.ProtectedResourceMetadata(cfg, resourceURL)
 		sdkauth.ProtectedResourceMetadataHandler(meta).ServeHTTP(w, r)
@@ -171,7 +171,7 @@ func oauthMiddleware(cfg config.Config, verifier *auth.Verifier, next http.Handl
 		return sdkauth.RequireBearerToken(verifier.VerifyToken, opts)(next)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resourceURL := deriveRequestResourceURL(r, "/_/mcp")
+		resourceURL := deriveRequestResourceURL(r, "/_/mcp", cfg.Auth.TrustProxyHeaders)
 		opts := &sdkauth.RequireBearerTokenOptions{
 			ResourceMetadataURL:    auth.ResourceMetadataURL(resourceURL),
 			Scopes:                 slices.Clone(cfg.Auth.RequiredScopes),
@@ -222,9 +222,9 @@ func passthroughRequireMiddleware(cfg config.AuthConfig, next http.Handler) http
 	})
 }
 
-func deriveRequestResourceURL(r *http.Request, path string) string {
+func deriveRequestResourceURL(r *http.Request, path string, trustProxy bool) string {
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+	if r.TLS != nil || (trustProxy && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")) {
 		scheme = "https"
 	}
 	host := strings.TrimSpace(r.Host)
