@@ -342,7 +342,7 @@ func TestServerInstructionsModalitiesAndLocalOptOut(t *testing.T) {
 					tc.name, tc.cfg.EffectiveMediaModalities(), tc.cfg.EffectiveMediaTransports())
 			}
 			got := serverInstructions(tc.cfg, false)
-			for _, forbidden := range []string{"over state and media", "(+ optional media)", "ffmpeg", "automatic routing", "omni for"} {
+			for _, forbidden := range []string{"over state and media", "(+ optional media)", "file inspection", "ffmpeg", "automatic routing", "omni for"} {
 				if strings.Contains(got, forbidden) {
 					t.Fatalf("did not expect %q in text-only instructions:\n%s", forbidden, got)
 				}
@@ -394,7 +394,11 @@ func TestSkillAndInstructionsGuidance(t *testing.T) {
 	inst := ServerInstructions(cfg)
 	for _, want := range []string{
 		"after search or retrieval",
+		"without bloating context",
+		"classify",
 		"filter",
+		"quorum",
+		"Decision Packs",
 		"full source",
 		"429",
 		"5xx",
