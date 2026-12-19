@@ -79,6 +79,7 @@ func NewService(cfg config.Config) *Service {
 			DisableLocal:      !cfg.LocalMediaEnabled(),
 			AllowedModalities: allowedMods,
 			MaxBytes:          cfg.MaxMediaBytes,
+			MaxTotalBytes:     cfg.MaxTotalMediaBytes,
 			MaxCount:          cfg.MaxMediaCount,
 			Remote:            remote,
 			Transcoder: media.FFmpegTranscoder{

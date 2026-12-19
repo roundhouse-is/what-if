@@ -25,6 +25,7 @@ const (
 	DefaultQuorumMinAgreement       = "unanimous"
 	DefaultQuorumMaxJSD             = 0.15
 	DefaultMaxMediaBytes            = int64(25 << 20) // 25 MiB
+	DefaultMaxTotalMediaBytes       = int64(50 << 20) // 50 MiB
 	DefaultMaxMediaCount            = 8
 	DefaultRemoteMediaTimeout       = 15 * time.Second
 	DefaultMediaUploadTTL           = 15 * time.Minute
@@ -190,6 +191,7 @@ type Config struct {
 	MediaRoots               []string                `toml:"media_roots"`
 	MediaModalities          []string                `toml:"media_modalities"`
 	MaxMediaBytes            int64                   `toml:"max_media_bytes"`
+	MaxTotalMediaBytes       int64                   `toml:"max_total_media_bytes"`
 	MaxMediaCount            int                     `toml:"max_media_count"`
 	AllowRemoteMedia         bool                    `toml:"allow_remote_media"`
 	RemoteMediaAllowHosts    []string                `toml:"remote_media_allow_hosts"`
@@ -246,6 +248,7 @@ func Default() Config {
 		MinConfidence:            0,
 		MediaRoots:               []string{"."},
 		MaxMediaBytes:            DefaultMaxMediaBytes,
+		MaxTotalMediaBytes:       DefaultMaxTotalMediaBytes,
 		MaxMediaCount:            DefaultMaxMediaCount,
 		RemoteMediaTimeout:       Duration{Duration: DefaultRemoteMediaTimeout},
 		MediaUploadTTL:           Duration{Duration: DefaultMediaUploadTTL},
@@ -315,6 +318,7 @@ func Load(explicitPath string) (Config, error) {
 		path = DefaultConfigPath()
 	}
 
+	maxTotalMediaDefined := false
 	if path != "" {
 		info, err := os.Stat(path)
 		if err != nil {
@@ -336,6 +340,9 @@ func Load(explicitPath string) (Config, error) {
 			if md.IsDefined("pack_dirs") && len(cfg.PackDirs) == 0 {
 				cfg.PackDirs = []string{}
 			}
+			if md.IsDefined("max_total_media_bytes") {
+				maxTotalMediaDefined = true
+			}
 			cfg.ConfigPath = path
 		}
 	}
@@ -349,6 +356,12 @@ func Load(explicitPath string) (Config, error) {
 
 	if err := applyEnv(&cfg); err != nil {
 		return Config{}, err
+	}
+	if v, ok := os.LookupEnv("WHAT_IF_MAX_TOTAL_MEDIA_BYTES"); ok && strings.TrimSpace(v) != "" {
+		maxTotalMediaDefined = true
+	}
+	if !maxTotalMediaDefined {
+		cfg.MaxTotalMediaBytes = 0
 	}
 	if err := resolveSecrets(&cfg); err != nil {
 		return Config{}, err
@@ -454,6 +467,9 @@ func applyEnv(cfg *Config) error {
 		cfg.MediaModalities = parsed
 	}
 	if err := setPositiveIntEnv(&cfg.MaxMediaBytes, "WHAT_IF_MAX_MEDIA_BYTES"); err != nil {
+		return err
+	}
+	if err := setPositiveIntEnv(&cfg.MaxTotalMediaBytes, "WHAT_IF_MAX_TOTAL_MEDIA_BYTES"); err != nil {
 		return err
 	}
 	if err := setPositiveIntEnv(&cfg.MaxMediaCount, "WHAT_IF_MAX_MEDIA_COUNT"); err != nil {
@@ -826,6 +842,12 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxMediaBytes <= 0 {
 		c.MaxMediaBytes = DefaultMaxMediaBytes
+	}
+	if c.MaxTotalMediaBytes <= 0 {
+		c.MaxTotalMediaBytes = max(DefaultMaxTotalMediaBytes, c.MaxMediaBytes)
+	}
+	if c.MaxTotalMediaBytes < c.MaxMediaBytes {
+		return fmt.Errorf("max_total_media_bytes (%d) must be >= max_media_bytes (%d)", c.MaxTotalMediaBytes, c.MaxMediaBytes)
 	}
 	if c.MaxMediaCount <= 0 {
 		c.MaxMediaCount = DefaultMaxMediaCount
@@ -1593,6 +1615,7 @@ func (c Config) Redacted() map[string]any {
 		"media_modalities":             c.EffectiveMediaModalities(),
 		"media_transports":             c.EffectiveMediaTransports(),
 		"max_media_bytes":              c.MaxMediaBytes,
+		"max_total_media_bytes":        c.MaxTotalMediaBytes,
 		"max_media_count":              c.MaxMediaCount,
 		"allow_remote_media":           c.AllowRemoteMedia,
 		"remote_media_allow_hosts":     c.RemoteMediaAllowHosts,

@@ -1,5 +1,6 @@
 # December 2026
 
+* **Security**: [Harden local media loading with os.OpenRoot and total byte budget](19-harden-local-media-openroot-and-total-cap.md) - Migrated local media reads to kernel-confined `os.OpenRoot` with temp-file staging for audio transcoding and added a `50 MiB` `max_total_media_bytes` cap across all transports.
 * **Security fix**: [Gate OAuth X-Forwarded-Proto trust behind auth.trust_proxy_headers](19-gate-oauth-forwarded-proto.md) - Ignored `X-Forwarded-Proto: https` in derived RFC 9728 OAuth resource URLs by default behind a new opt-in `auth.trust_proxy_headers` setting (`WHAT_IF_AUTH_TRUST_PROXY_HEADERS`).
 * **Fix**: [Fail closed pre-tool-use hook on exit 2 and clarify Kleene docs](19-fix-pre-tool-use-gate-and-kleene-docs.md) - Changed `pre-tool-use.sh` to exit `2` on fail, uncertain, empty stdin, and errors instead of fail-open `exit 1`, and corrected Strong Kleene `pass_if` uncertainty docs.
 * **Feature**: [Improve agent skill triggers and add what-if init --skill](19-improve-skill-discovery-and-init.md) - Sharpened MCP tool and server trigger text, rewrote `SKILL.md` around capability gaps, and added `what-if init --skill` to install the bundled skill locally.

@@ -51,6 +51,7 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_MEDIA_ROOTS` | `$PWD` | OS path-list allowlist (`:` on Unix, `;` on Windows) for local media files; set to `none` (or TOML `[]`) to disable local paths |
 | `WHAT_IF_MEDIA_MODALITIES` | `image,audio,video,file` | Comma-separated subset of `image,audio,video,file`, `all`, or `none` (text-only) |
 | `WHAT_IF_MAX_MEDIA_BYTES` | `26214400` | Maximum bytes per media file, remote fetch, or uploaded artifact (`25 MiB`) |
+| `WHAT_IF_MAX_TOTAL_MEDIA_BYTES` | `52428800` | Maximum cumulative media payload bytes per call across all transports (`50 MiB`; must be `>= max_media_bytes`) |
 | `WHAT_IF_MAX_MEDIA_COUNT` | `8` | Maximum media attachments per `decide` or scenario call |
 | `WHAT_IF_ALLOW_REMOTE_MEDIA` | `false` | Opt-in allowlisted `https://` remote media fetching with SSRF protection |
 | `WHAT_IF_REMOTE_MEDIA_ALLOW_HOSTS` | empty | Comma-separated hostnames or `*.suffix` patterns allowed when `allow_remote_media = true` |
@@ -121,6 +122,7 @@ media_roots = ["."]
 media_modalities = ["image", "audio", "video", "file"]
 # media_modalities = [] # or ["none"] for text-only deployments
 max_media_bytes = 26214400
+max_total_media_bytes = 52428800
 max_media_count = 8
 allow_remote_media = false
 remote_media_allow_hosts = ["assets.example.com", "*.cdn.example.com"]

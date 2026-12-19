@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"os/exec"
@@ -181,10 +182,17 @@ type Loader struct {
 	DisableLocal      bool
 	AllowedModalities []string
 	MaxBytes          int64
+	MaxTotalBytes     int64
 	MaxCount          int
 	Transcoder        AudioTranscoder
 	Remote            *RemoteFetcher
 	Uploads           *UploadStore
+}
+
+type openedRoot struct {
+	absRoot  string
+	realRoot string
+	root     *os.Root
 }
 
 // LoadAll validates and reads a list of media Inputs.
@@ -212,57 +220,95 @@ func (l Loader) LoadAll(ctx context.Context, inputs []Input) ([]Part, error) {
 	if maxBytes <= 0 {
 		maxBytes = 25 << 20
 	}
+	maxTotalBytes := l.MaxTotalBytes
+	if maxTotalBytes <= 0 {
+		maxTotalBytes = max(int64(50<<20), maxBytes)
+	}
 
-	var roots []string
+	var (
+		roots   []openedRoot
+		cwdAbs  string
+		cwdReal string
+	)
 	for _, in := range inputs {
 		if needsLocalRoot(in.Path) {
 			if l.DisableLocal {
 				return nil, errors.New("local filesystem media paths are disabled (media_roots is empty)")
 			}
 			var err error
-			roots, err = l.resolveRoots()
+			roots, err = l.openRoots()
 			if err != nil {
 				return nil, err
+			}
+			defer func() {
+				for _, r := range roots {
+					_ = r.root.Close()
+				}
+			}()
+			if cwd, err := os.Getwd(); err == nil {
+				cwdAbs = filepath.Clean(cwd)
+				if resolvedCWD, err := filepath.EvalSymlinks(cwdAbs); err == nil {
+					cwdReal = filepath.Clean(resolvedCWD)
+				} else {
+					cwdReal = cwdAbs
+				}
 			}
 			break
 		}
 	}
 
 	parts := make([]Part, 0, len(inputs))
+	var totalBytes int64
 	for _, in := range inputs {
-		part, err := l.loadOne(ctx, roots, in, maxBytes)
+		part, err := l.loadOne(ctx, roots, cwdAbs, cwdReal, in, maxBytes, totalBytes, maxTotalBytes)
 		if err != nil {
 			return nil, err
 		}
+		partSize := int64(len(part.Data))
+		if partSize > maxTotalBytes-totalBytes {
+			return nil, fmt.Errorf("total media payload (%d bytes) exceeds max_total_media_bytes (%d bytes)", uint64(totalBytes)+uint64(partSize), maxTotalBytes)
+		}
+		totalBytes += partSize
 		parts = append(parts, part)
 	}
 	return parts, nil
 }
 
-func (l Loader) resolveRoots() ([]string, error) {
+func (l Loader) openRoots() ([]openedRoot, error) {
 	rawRoots := l.Roots
 	if len(rawRoots) == 0 {
 		rawRoots = []string{"."}
 	}
-	resolved := make([]string, 0, len(rawRoots))
+	opened := make([]openedRoot, 0, len(rawRoots))
 	for _, r := range rawRoots {
 		abs, err := filepath.Abs(r)
 		if err != nil {
 			continue
 		}
+		abs = filepath.Clean(abs)
 		realRoot, err := filepath.EvalSymlinks(abs)
 		if err != nil {
 			continue
 		}
+		realRoot = filepath.Clean(realRoot)
 		info, err := os.Stat(realRoot)
-		if err == nil && info.IsDir() {
-			resolved = append(resolved, realRoot)
+		if err != nil || !info.IsDir() {
+			continue
 		}
+		root, err := os.OpenRoot(realRoot)
+		if err != nil {
+			continue
+		}
+		opened = append(opened, openedRoot{
+			absRoot:  abs,
+			realRoot: realRoot,
+			root:     root,
+		})
 	}
-	if len(resolved) == 0 {
+	if len(opened) == 0 {
 		return nil, errors.New("no valid directory in media_roots")
 	}
-	return resolved, nil
+	return opened, nil
 }
 
 func needsLocalRoot(raw string) bool {
@@ -301,7 +347,7 @@ func validateKindAndMIME(sourceLabel, declaredKind, sniffedKind, mime string) (s
 	return sniffedKind, nil
 }
 
-func (l Loader) loadOne(ctx context.Context, roots []string, in Input, maxBytes int64) (Part, error) {
+func (l Loader) loadOne(ctx context.Context, roots []openedRoot, cwdAbs, cwdReal string, in Input, maxBytes, totalBytes, maxTotalBytes int64) (Part, error) {
 	trimmed := strings.TrimSpace(in.Path)
 	lower := strings.ToLower(trimmed)
 	if strings.HasPrefix(lower, "media://") {
@@ -318,53 +364,12 @@ func (l Loader) loadOne(ctx context.Context, roots []string, in Input, maxBytes 
 		return l.Remote.Fetch(ctx, trimmed, in.Kind, maxBytes, l.Transcoder)
 	}
 
-	rawPath, err := parseLocalPath(in.Path)
+	return l.loadLocal(ctx, roots, cwdAbs, cwdReal, in, maxBytes, totalBytes, maxTotalBytes)
+}
+
+func (l Loader) loadLocal(ctx context.Context, roots []openedRoot, cwdAbs, cwdReal string, in Input, maxBytes, totalBytes, maxTotalBytes int64) (Part, error) {
+	kind, mime, rawBytes, err := l.readLocalFile(roots, cwdAbs, cwdReal, in, maxBytes, totalBytes, maxTotalBytes)
 	if err != nil {
-		return Part{}, err
-	}
-
-	resolvedFile, err := resolveContainedRegularFile(roots, rawPath)
-	if err != nil {
-		return Part{}, err
-	}
-
-	info, err := os.Stat(resolvedFile)
-	if err != nil {
-		return Part{}, fmt.Errorf("stat media file: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return Part{}, fmt.Errorf("media path is not a regular file: %s", in.Path)
-	}
-	if info.Size() == 0 {
-		return Part{}, fmt.Errorf("media file is empty: %s", in.Path)
-	}
-	if info.Size() > maxBytes {
-		return Part{}, fmt.Errorf("media file %s (%d bytes) exceeds max_media_bytes (%d bytes)", in.Path, info.Size(), maxBytes)
-	}
-
-	f, err := os.Open(resolvedFile)
-	if err != nil {
-		return Part{}, fmt.Errorf("open media file: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
-	head := make([]byte, sniffLen)
-	n, err := io.ReadFull(f, head)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return Part{}, fmt.Errorf("read media header: %w", err)
-	}
-	head = head[:n]
-
-	kind, mime, ok := Sniff(head)
-	if !ok {
-		return Part{}, fmt.Errorf("unrecognized media file signature in %s", in.Path)
-	}
-
-	kind, err = validateKindAndMIME(in.Path, in.Kind, kind, mime)
-	if err != nil {
-		return Part{}, err
-	}
-	if err := validateAllowedModality(l.AllowedModalities, kind); err != nil {
 		return Part{}, err
 	}
 
@@ -372,7 +377,13 @@ func (l Loader) loadOne(ctx context.Context, roots []string, in Input, maxBytes 
 		if l.Transcoder == nil {
 			return Part{}, fmt.Errorf("audio transcoding is unavailable for %s (%s); provide a .wav file", in.Path, mime)
 		}
-		wavBytes, err := l.Transcoder.ToWAV(ctx, resolvedFile, maxBytes)
+		tmpPath, err := stageTempFile(rawBytes)
+		if err != nil {
+			return Part{}, err
+		}
+		defer func() { _ = os.Remove(tmpPath) }()
+
+		wavBytes, err := l.Transcoder.ToWAV(ctx, tmpPath, maxBytes)
 		if err != nil {
 			return Part{}, err
 		}
@@ -385,23 +396,99 @@ func (l Loader) loadOne(ctx context.Context, roots []string, in Input, maxBytes 
 		}, nil
 	}
 
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return Part{}, fmt.Errorf("rewind media file: %w", err)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil {
-		return Part{}, fmt.Errorf("read media file: %w", err)
-	}
-	if int64(len(data)) > maxBytes {
-		return Part{}, fmt.Errorf("media file %s exceeds max_media_bytes (%d bytes)", in.Path, maxBytes)
-	}
-
 	return Part{
 		Kind:       kind,
 		MIME:       mime,
-		Data:       data,
+		Data:       rawBytes,
 		SourcePath: in.Path,
 	}, nil
+}
+
+func (l Loader) readLocalFile(roots []openedRoot, cwdAbs, cwdReal string, in Input, maxBytes, totalBytes, maxTotalBytes int64) (kind, mime string, rawBytes []byte, err error) {
+	rawPath, err := parseLocalPath(in.Path)
+	if err != nil {
+		return "", "", nil, err
+	}
+
+	f, err := openContainedFile(roots, cwdAbs, cwdReal, rawPath)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return "", "", nil, fmt.Errorf("stat media file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", nil, fmt.Errorf("media path is not a regular file: %s", in.Path)
+	}
+	if info.Size() == 0 {
+		return "", "", nil, fmt.Errorf("media file is empty: %s", in.Path)
+	}
+	if info.Size() > maxBytes {
+		return "", "", nil, fmt.Errorf("media file %s (%d bytes) exceeds max_media_bytes (%d bytes)", in.Path, info.Size(), maxBytes)
+	}
+	if info.Size() > maxTotalBytes-totalBytes {
+		return "", "", nil, fmt.Errorf("total media payload (%d bytes) exceeds max_total_media_bytes (%d bytes)", uint64(totalBytes)+uint64(info.Size()), maxTotalBytes)
+	}
+
+	head := make([]byte, sniffLen)
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", "", nil, fmt.Errorf("read media header: %w", err)
+	}
+	head = head[:n]
+
+	sniffedKind, sniffedMIME, ok := Sniff(head)
+	if !ok {
+		return "", "", nil, fmt.Errorf("unrecognized media file signature in %s", in.Path)
+	}
+
+	kind, err = validateKindAndMIME(in.Path, in.Kind, sniffedKind, sniffedMIME)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if err := validateAllowedModality(l.AllowedModalities, kind); err != nil {
+		return "", "", nil, err
+	}
+	if needsWAVTranscode(kind, sniffedMIME) && l.Transcoder == nil {
+		return "", "", nil, fmt.Errorf("audio transcoding is unavailable for %s (%s); provide a .wav file", in.Path, sniffedMIME)
+	}
+
+	readLimit := maxBytes
+	if readLimit < math.MaxInt64 {
+		readLimit++
+	}
+	rawBytes, err = io.ReadAll(io.LimitReader(io.MultiReader(bytes.NewReader(head), f), readLimit))
+	if err != nil {
+		return "", "", nil, fmt.Errorf("read media file: %w", err)
+	}
+	if int64(len(rawBytes)) > maxBytes {
+		return "", "", nil, fmt.Errorf("media file %s exceeds max_media_bytes (%d bytes)", in.Path, maxBytes)
+	}
+	if int64(len(rawBytes)) > maxTotalBytes-totalBytes {
+		return "", "", nil, fmt.Errorf("total media payload (%d bytes) exceeds max_total_media_bytes (%d bytes)", uint64(totalBytes)+uint64(len(rawBytes)), maxTotalBytes)
+	}
+	return kind, sniffedMIME, rawBytes, nil
+}
+
+func stageTempFile(data []byte) (string, error) {
+	tmp, err := os.CreateTemp("", "what-if-local-*")
+	if err != nil {
+		return "", fmt.Errorf("create temp audio staging file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("write temp audio staging file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("close temp audio staging file: %w", err)
+	}
+	return tmpPath, nil
 }
 
 func needsWAVTranscode(kind, mime string) bool {
@@ -455,50 +542,112 @@ func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
-func resolveContainedRegularFile(roots []string, rawPath string) (string, error) {
-	candidates := make([]string, 0, len(roots)+1)
-	if filepath.IsAbs(rawPath) {
-		candidates = append(candidates, rawPath)
-	} else {
-		if abs, err := filepath.Abs(rawPath); err == nil {
-			candidates = append(candidates, abs)
-		}
-		for _, r := range roots {
-			candidates = append(candidates, filepath.Join(r, rawPath))
-		}
+type rootCandidate struct {
+	rootIdx int
+	rel     string
+}
+
+func openContainedFile(roots []openedRoot, cwdAbs, cwdReal, rawPath string) (*os.File, error) {
+	candidates := candidateRootPaths(roots, cwdAbs, cwdReal, rawPath)
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("media path %q resolves outside allowed media_roots", rawPath)
 	}
 
 	var firstErr error
 	for _, cand := range candidates {
-		realPath, err := filepath.EvalSymlinks(cand)
+		root := roots[cand.rootIdx].root
+		st, err := root.Stat(cand.rel)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
-		for _, root := range roots {
-			if isWithinRoot(root, realPath) {
-				return realPath, nil
+		if !st.Mode().IsRegular() {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("media path is not a regular file: %s", rawPath)
 			}
+			continue
 		}
-		firstErr = fmt.Errorf("media path %q resolves outside allowed media_roots", rawPath)
+		f, err := root.Open(cand.rel)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		return f, nil
 	}
 	if firstErr != nil {
-		return "", fmt.Errorf("media path %q rejected: %w", rawPath, firstErr)
+		return nil, fmt.Errorf("media path %q rejected: %w", rawPath, firstErr)
 	}
-	return "", fmt.Errorf("media path %q resolves outside allowed media_roots", rawPath)
+	return nil, fmt.Errorf("media path %q resolves outside allowed media_roots", rawPath)
 }
 
-func isWithinRoot(root, target string) bool {
-	rel, err := filepath.Rel(root, target)
+func candidateRootPaths(roots []openedRoot, cwdAbs, cwdReal, rawPath string) []rootCandidate {
+	candidates := make([]rootCandidate, 0, len(roots)*2)
+	seen := make(map[rootCandidate]struct{}, len(roots)*2)
+	add := func(rootIdx int, rel string) {
+		c := rootCandidate{rootIdx: rootIdx, rel: rel}
+		if _, ok := seen[c]; !ok {
+			seen[c] = struct{}{}
+			candidates = append(candidates, c)
+		}
+	}
+	addMatchingRoots := func(target string) {
+		for i, r := range roots {
+			if rel, ok := relWithinBase(r.absRoot, target); ok {
+				add(i, rel)
+			}
+			if r.realRoot != r.absRoot {
+				if rel, ok := relWithinBase(r.realRoot, target); ok {
+					add(i, rel)
+				}
+			}
+		}
+	}
+
+	if filepath.IsAbs(rawPath) {
+		addMatchingRoots(filepath.Clean(rawPath))
+		return candidates
+	}
+
+	if cwdAbs != "" {
+		addMatchingRoots(filepath.Clean(filepath.Join(cwdAbs, rawPath)))
+	}
+	if cwdReal != "" && cwdReal != cwdAbs {
+		addMatchingRoots(filepath.Clean(filepath.Join(cwdReal, rawPath)))
+	}
+
+	if rel, ok := cleanRootRelPath(rawPath); ok {
+		for i := range roots {
+			add(i, rel)
+		}
+	}
+
+	return candidates
+}
+
+func relWithinBase(base, target string) (string, bool) {
+	if base == "" || target == "" {
+		return "", false
+	}
+	rel, err := filepath.Rel(base, target)
 	if err != nil {
-		return false
+		return "", false
 	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
-		return false
+	return cleanRootRelPath(rel)
+}
+
+func cleanRootRelPath(raw string) (string, bool) {
+	cleaned := filepath.Clean(raw)
+	if cleaned == "" || cleaned == "." || cleaned == ".." || filepath.IsAbs(cleaned) || filepath.VolumeName(cleaned) != "" {
+		return "", false
 	}
-	return true
+	if strings.HasPrefix(cleaned, ".."+string(os.PathSeparator)) {
+		return "", false
+	}
+	return cleaned, true
 }
 
 // Sniff identifies supported image, audio, video, and document types purely by magic bytes.
