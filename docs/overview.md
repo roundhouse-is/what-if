@@ -38,7 +38,7 @@ Every MCP tool and CLI command uses the same four question types. You can mix up
 | **Zero vendor lock-in** | Uses standard `Authorization: Bearer <key>` over `POST /v1/systemone`, `POST /v1/decisions`, and `POST /v1/rerank` with zero custom request headers. Works out of the box with Roundhouse, `llama.cpp`, `vLLM`, FastFlowLM, TypeSafe, OpenAI, OpenRouter, and Liquid AI. |
 | **Out-of-band omni media** | Agents pass workspace file paths, never base64 strings. `what-if` checks symlink bounds, sniffs magic bytes, transcodes non-WAV audio via `ffmpeg` when configured, and encodes right before HTTP egress. |
 | **Unified semantic tiers** | Callers may omit `model` (auto-routing text/image to `fast` and audio/video to `omni`), pick a tier (`fast`, `accurate`, `omni`), use a multi-model `quorum:<name>`, or pass an explicit upstream model ID unless locked by operator policy. |
-| **Bundled Skill over MCP** | `skills/what-if/SKILL.md` ships embedded in the binary and is advertised via `io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/read`, `resources/directory/read`) with SHA-256 digests. |
+| **Bundled Skill over MCP** | `skills/what-if/SKILL.md` ships embedded in the binary, is advertised via `io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/read`, `resources/directory/read`) with SHA-256 digests, and is installable to local skill directories with `what-if init --skill --write`. |
 
 ## Architecture at a glance
 

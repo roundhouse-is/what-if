@@ -91,10 +91,22 @@ Or configure `mcpServers` manually (`what-if init` writes `"${WHAT_IF_API_KEY}"`
 }
 ```
 
-### Automatic Agent Skill discovery
+### Agent Skill discovery
+
+Hosts that load skills from disk (or lazy-load MCP tool schemas) do not see MCP tool descriptions until after selecting `what-if`. Install the embedded skill into a local skills directory so the trigger rules stay available from the start of a session:
+
+```bash
+# Project-local skill directory (.agents/skills/what-if)
+what-if init --skill --write
+
+# User-wide skill directory
+what-if init --skill --write --output ~/.agents/skills/what-if
+```
+
+Omit `--write` to print `SKILL.md` to `stdout`; pass `--force` to overwrite existing files (saving `0600` `.bak` backups).
 
 > [!NOTE]
-> MCP clients that support the `io.modelcontextprotocol/skills` extension (`directoryRead: true`) load `what-if` guidance directly from the binary with zero local file setup.
+> MCP clients that support the `io.modelcontextprotocol/skills` extension (`directoryRead: true`) can load `what-if` guidance directly from the binary with zero local file setup.
 
 `what-if` embeds its Agent Skill inside the compiled binary and exposes it via standard MCP resources and `skills/*` calls:
 

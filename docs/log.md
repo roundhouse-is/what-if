@@ -2,6 +2,10 @@
 
 Changes to this documentation bundle: pages added, deprecated, or restructured. Software releases and code changes belong in `CHANGELOG.md`.
 
+## 2026-12-19
+
+* **Feature**: [December 2026](logs/2026-12/19-improve-skill-discovery-and-init.md) - Sharpened MCP tool and server trigger text, rewrote `skills/what-if/SKILL.md` around capability gaps, and added `what-if init --skill` for local skill directory installation.
+
 ## 2026-12-01
 
 * **Feature**: [December 2026](logs/2026-12/01-progressive-disclosure-skill.md) - Adopted progressive disclosure for `skills/what-if/` with compact runtime `SKILL.md` and on-demand `references/packs-and-quorums.md` and `references/cli-workflows.md`.
