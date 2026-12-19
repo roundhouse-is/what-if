@@ -243,6 +243,9 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfR
 		}
 	}
 
+	fanCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	if evalBaseline {
 		wg.Add(1)
 		go func() {
@@ -250,13 +253,14 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfR
 			select {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
-			case <-ctx.Done():
-				baseErr = ctx.Err()
+			case <-fanCtx.Done():
+				baseErr = fanCtx.Err()
 				return
 			}
-			res, err := s.decideSingle(ctx, makeDecideReq(cloneJSON(req.BaseState), true, nil, ""))
+			res, err := s.decideSingle(fanCtx, makeDecideReq(cloneJSON(req.BaseState), true, nil, ""))
 			if err != nil {
 				baseErr = fmt.Errorf("baseline: %w", err)
+				cancel()
 				return
 			}
 			sr := toScenarioResult(res)
@@ -271,19 +275,21 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfR
 			select {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
-			case <-ctx.Done():
-				errs[idx] = ctx.Err()
+			case <-fanCtx.Done():
+				errs[idx] = fanCtx.Err()
 				return
 			}
 
 			state, hasState, err := resolveScenarioState(req.BaseState, req.HasBaseState, sc)
 			if err != nil {
 				errs[idx] = fmt.Errorf("scenario %q: %w", key, err)
+				cancel()
 				return
 			}
-			res, err := s.decideSingle(ctx, makeDecideReq(state, hasState, sc.Media, sc.Model))
+			res, err := s.decideSingle(fanCtx, makeDecideReq(state, hasState, sc.Media, sc.Model))
 			if err != nil {
 				errs[idx] = fmt.Errorf("scenario %q: %w", key, err)
+				cancel()
 				return
 			}
 			results[idx] = toScenarioResult(res)
@@ -291,13 +297,28 @@ func (s *Service) WhatIf(ctx context.Context, req WhatIfRequest) (resOut WhatIfR
 	}
 	wg.Wait()
 
+	if err := ctx.Err(); err != nil {
+		return WhatIfResult{}, err
+	}
+	var fallbackErr error
 	if baseErr != nil {
-		return WhatIfResult{}, baseErr
+		if !errors.Is(baseErr, context.Canceled) {
+			return WhatIfResult{}, baseErr
+		}
+		fallbackErr = baseErr
 	}
 	for _, err := range errs {
 		if err != nil {
-			return WhatIfResult{}, err
+			if !errors.Is(err, context.Canceled) {
+				return WhatIfResult{}, err
+			}
+			if fallbackErr == nil {
+				fallbackErr = err
+			}
 		}
+	}
+	if fallbackErr != nil {
+		return WhatIfResult{}, fallbackErr
 	}
 
 	outScenarios := wire.NewOrderedMap[ScenarioResult]()

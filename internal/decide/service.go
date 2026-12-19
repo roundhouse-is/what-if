@@ -574,6 +574,9 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 		}(i, entry.Key, entry.Value)
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return BatchDecideResult{}, err
+	}
 
 	var escalatedCount atomic.Int64
 	skippedEscalation := false
@@ -638,6 +641,9 @@ func (s *Service) decideBatch(ctx context.Context, req DecideRequest) (BatchDeci
 				}(idx)
 			}
 			escWG.Wait()
+			if err := ctx.Err(); err != nil {
+				return BatchDecideResult{}, err
+			}
 		}
 	}
 
