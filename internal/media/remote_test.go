@@ -201,3 +201,97 @@ func TestRemoteFetcherSecurityAndFetch(t *testing.T) {
 		t.Fatal("transcoder must not run when fetched remote modality is disabled")
 	}
 }
+
+type capturingTranscoder struct {
+	called bool
+	gotCtx context.Context
+	wav    []byte
+}
+
+func (c *capturingTranscoder) ToWAV(ctx context.Context, _ string, _ int64) ([]byte, error) {
+	c.called = true
+	c.gotCtx = ctx
+	return c.wav, nil
+}
+
+func TestBlockedRemoteSpecialCIDRs(t *testing.T) {
+	tests := []struct {
+		name    string
+		ip      string
+		blocked bool
+	}{
+		{name: "ietf protocol assignments", ip: "192.0.0.1", blocked: true},
+		{name: "test-net-1", ip: "192.0.2.1", blocked: true},
+		{name: "benchmarking", ip: "198.18.0.1", blocked: true},
+		{name: "test-net-2", ip: "198.51.100.1", blocked: true},
+		{name: "test-net-3", ip: "203.0.113.1", blocked: true},
+		{name: "nat64 well-known", ip: "64:ff9b::1", blocked: true},
+		{name: "nat64 local-use", ip: "64:ff9b:1::1", blocked: true},
+		{name: "discard-only", ip: "100::1", blocked: true},
+		{name: "teredo", ip: "2001::1", blocked: true},
+		{name: "documentation v6", ip: "2001:db8::1", blocked: true},
+		{name: "6to4", ip: "2002::1", blocked: true},
+		{name: "public ipv4", ip: "93.184.216.34", blocked: false},
+		{name: "public ipv6", ip: "2606:2800:220:1:248:1893:25c8:1946", blocked: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ip := net.ParseIP(tc.ip)
+			if ip == nil {
+				t.Fatalf("failed to parse IP %q", tc.ip)
+			}
+			got := isBlockedRemoteIP(ip)
+			if got != tc.blocked {
+				t.Fatalf("isBlockedRemoteIP(%q) = %v, want %v", tc.ip, got, tc.blocked)
+			}
+		})
+	}
+}
+
+func TestRemoteDefaultTimeout(t *testing.T) {
+	if got := (&RemoteFetcher{}).httpClient().Timeout; got != 15*time.Second {
+		t.Fatalf("default httpClient timeout = %v, want 15s", got)
+	}
+	if got := (&RemoteFetcher{Timeout: -1 * time.Second}).httpClient().Timeout; got != 15*time.Second {
+		t.Fatalf("negative httpClient timeout = %v, want 15s", got)
+	}
+	if got := (&RemoteFetcher{Timeout: 7 * time.Second}).httpClient().Timeout; got != 7*time.Second {
+		t.Fatalf("explicit httpClient timeout = %v, want 7s", got)
+	}
+}
+
+func TestRemoteTranscodeContext(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/note.mp3", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ID3\x03\x00\x00\x00\x00\x00\x00fake-mp3-body"))
+	})
+
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+
+	srvAddr := srv.Listener.Addr().String()
+	fetcher := &RemoteFetcher{
+		AllowHosts: []string{"assets.example.com"},
+		Timeout:    2 * time.Second,
+		tlsConfig:  &tls.Config{InsecureSkipVerify: true},
+		lookupIP: func(_ context.Context, _ string) ([]net.IPAddr, error) {
+			return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+		},
+		dialRaw: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srvAddr)
+		},
+	}
+
+	ct := &capturingTranscoder{wav: minimalWAV()}
+	if _, err := fetcher.Fetch(context.Background(), "https://assets.example.com/note.mp3", "", 1024, ct); err != nil {
+		t.Fatalf("Fetch audio transcode failed: %v", err)
+	}
+	if !ct.called {
+		t.Fatal("expected transcoder to be called")
+	}
+	if _, hasDeadline := ct.gotCtx.Deadline(); hasDeadline {
+		t.Fatal("expected transcoder ctx to not inherit RemoteFetcher download timeout deadline")
+	}
+}

@@ -18,9 +18,24 @@ import (
 const maxRemoteRedirects = 3
 
 var (
-	thisNetPrefix    = netip.MustParsePrefix("0.0.0.0/8")
-	cgnatPrefix      = netip.MustParsePrefix("100.64.0.0/10")
-	reservedV4Prefix = netip.MustParsePrefix("240.0.0.0/4")
+	blockedV4Prefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),       // this network
+		netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT
+		netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+		netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1
+		netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+		netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2
+		netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3
+		netip.MustParsePrefix("240.0.0.0/4"),     // reserved
+	}
+	blockedV6Prefixes = []netip.Prefix{
+		netip.MustParsePrefix("64:ff9b::/96"),   // NAT64 well-known
+		netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64 local-use
+		netip.MustParsePrefix("100::/64"),       // discard-only
+		netip.MustParsePrefix("2001::/32"),      // Teredo
+		netip.MustParsePrefix("2001:db8::/32"),  // documentation
+		netip.MustParsePrefix("2002::/16"),      // 6to4
+	}
 )
 
 // RemoteFetcher fetches allowlisted HTTPS media URLs with SSRF and size protections.
@@ -74,7 +89,22 @@ func isBlockedRemoteIP(ip net.IP) bool {
 		addr.IsInterfaceLocalMulticast() {
 		return true
 	}
-	return addr.Is4() && (thisNetPrefix.Contains(addr) || cgnatPrefix.Contains(addr) || reservedV4Prefix.Contains(addr))
+	if addr.Is4() {
+		for _, p := range blockedV4Prefixes {
+			if p.Contains(addr) {
+				return true
+			}
+		}
+		return false
+	}
+	if addr.Is6() {
+		for _, p := range blockedV6Prefixes {
+			if p.Contains(addr) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func redactRemoteURL(u *url.URL) string {
@@ -105,6 +135,13 @@ func validateRemoteURL(raw string, allowHosts []string) (*url.URL, error) {
 	return u, nil
 }
 
+func (f *RemoteFetcher) effectiveTimeout() time.Duration {
+	if f.Timeout <= 0 {
+		return 15 * time.Second
+	}
+	return f.Timeout
+}
+
 // Fetch downloads rawURL over verified HTTPS, sniffs magic bytes, and optionally converts audio to WAV.
 func (f *RemoteFetcher) Fetch(ctx context.Context, rawURL, declaredKind string, maxBytes int64, transcoder AudioTranscoder) (Part, error) {
 	u, err := validateRemoteURL(rawURL, f.AllowHosts)
@@ -113,12 +150,7 @@ func (f *RemoteFetcher) Fetch(ctx context.Context, rawURL, declaredKind string, 
 	}
 	label := redactRemoteURL(u)
 
-	timeout := f.Timeout
-	if timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, f.effectiveTimeout())
 	defer cancel()
 
 	client := f.httpClient()
@@ -181,7 +213,7 @@ func (f *RemoteFetcher) Fetch(ctx context.Context, rawURL, declaredKind string, 
 		if err := tmpFile.Close(); err != nil {
 			return Part{}, fmt.Errorf("close remote audio buffer: %w", err)
 		}
-		wavBytes, err := transcoder.ToWAV(reqCtx, tmpPath, maxBytes)
+		wavBytes, err := transcoder.ToWAV(ctx, tmpPath, maxBytes)
 		if err != nil {
 			return Part{}, err
 		}
@@ -249,7 +281,7 @@ func (f *RemoteFetcher) httpClient() *http.Client {
 
 	return &http.Client{
 		Transport: tr,
-		Timeout:   f.Timeout,
+		Timeout:   f.effectiveTimeout(),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > maxRemoteRedirects {
 				return fmt.Errorf("remote media redirect limit (%d) exceeded", maxRemoteRedirects)
