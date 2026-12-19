@@ -360,6 +360,9 @@ func TestStreamableHTTPServerAndAuth(t *testing.T) {
 	if strings.Contains(bodyStr, upstreamKey) || strings.Contains(bodyStr, serverTok) {
 		t.Fatalf("secret exposed in /healthz: %s", bodyStr)
 	}
+	if strings.Contains(bodyStr, `"config"`) || strings.Contains(bodyStr, `"base_url"`) || strings.Contains(bodyStr, `"media_roots"`) {
+		t.Fatalf("topology exposed in /healthz: %s", bodyStr)
+	}
 
 	// Unauthenticated /_/mcp returns 401.
 	unauthResp, err := http.Post(ts.URL+"/_/mcp", "application/json", strings.NewReader(`{}`))

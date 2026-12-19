@@ -36,7 +36,6 @@ func NewHTTPHandler(svc *decide.Service) http.Handler {
 			"status":  "ok",
 			"version": version.Version,
 			"commit":  version.Commit,
-			"config":  svc.Cfg.Redacted(),
 		})
 	})
 
