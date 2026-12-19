@@ -303,6 +303,9 @@ func (s *Service) decideBatchFunnel(
 		}(i, entry.Value)
 	}
 	s1WG.Wait()
+	if err := ctx.Err(); err != nil {
+		return BatchDecideResult{}, err
+	}
 
 	var skippedEscalation atomic.Bool
 	var s1EscRetry []int
@@ -350,6 +353,9 @@ func (s *Service) decideBatchFunnel(
 				}(idx)
 			}
 			escWG.Wait()
+			if err := ctx.Err(); err != nil {
+				return BatchDecideResult{}, err
+			}
 		}
 	}
 
@@ -443,6 +449,9 @@ func (s *Service) decideBatchFunnel(
 			}(pos, idx, req.Items.Entries[idx].Value)
 		}
 		s2WG.Wait()
+		if err := ctx.Err(); err != nil {
+			return BatchDecideResult{}, err
+		}
 
 		for pos, idx := range stage2Idxs {
 			if s2Errs[pos] != nil {

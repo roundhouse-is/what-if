@@ -2,11 +2,13 @@ package decide
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/roundhouse-is/what-if/internal/config"
@@ -56,8 +58,18 @@ func (s *Service) decideQuorumSingle(
 	}
 	sem := make(chan struct{}, maxPar)
 
+	agreementMode := strings.ToLower(strings.TrimSpace(qc.MinAgreement))
+	if agreementMode == "" {
+		agreementMode = config.DefaultQuorumMinAgreement
+	}
+	requiredVotes := requiredAgreementVotes(k, agreementMode)
+
+	fanCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	memberReplies := make([]wire.Reply, k)
 	memberErrs := make([]error, k)
+	var failedCount atomic.Int32
 	var wg sync.WaitGroup
 	for i := range k {
 		wg.Add(1)
@@ -66,16 +78,19 @@ func (s *Service) decideQuorumSingle(
 			select {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
-			case <-ctx.Done():
-				memberErrs[idx] = ctx.Err()
+			case <-fanCtx.Done():
+				memberErrs[idx] = fanCtx.Err()
 				return
 			}
 
 			memberAsk := ask
 			memberAsk.Model = targets[idx].Model
-			reply, err := s.Wire.Decide(ctx, targets[idx], memberAsk)
+			reply, err := s.Wire.Decide(fanCtx, targets[idx], memberAsk)
 			if err != nil {
 				memberErrs[idx] = err
+				if agreementMode == "unanimous" || k-int(failedCount.Add(1)) < requiredVotes {
+					cancel()
+				}
 				return
 			}
 			memberReplies[idx] = reply
@@ -83,11 +98,9 @@ func (s *Service) decideQuorumSingle(
 	}
 	wg.Wait()
 
-	agreementMode := strings.ToLower(strings.TrimSpace(qc.MinAgreement))
-	if agreementMode == "" {
-		agreementMode = config.DefaultQuorumMinAgreement
+	if err := ctx.Err(); err != nil {
+		return DecideResult{}, err
 	}
-	requiredVotes := requiredAgreementVotes(k, agreementMode)
 
 	succeeding := 0
 	for i := range k {
@@ -95,31 +108,45 @@ func (s *Service) decideQuorumSingle(
 			succeeding++
 		}
 	}
-	if agreementMode == "unanimous" && succeeding < k {
+	firstRootMemberErr := func() (int, error) {
+		fallbackIdx := -1
 		for i := range k {
-			if memberErrs[i] != nil {
-				return DecideResult{}, fmt.Errorf(
-					"quorum %q failed closed on member %q: %s",
-					quorumName,
-					qc.Members[i],
-					s.Cfg.SanitizeErrorWith(memberErrs[i], callerKey),
-				)
+			if memberErrs[i] == nil {
+				continue
 			}
+			if !errors.Is(memberErrs[i], context.Canceled) {
+				return i, memberErrs[i]
+			}
+			if fallbackIdx < 0 {
+				fallbackIdx = i
+			}
+		}
+		if fallbackIdx >= 0 {
+			return fallbackIdx, memberErrs[fallbackIdx]
+		}
+		return -1, nil
+	}
+	if agreementMode == "unanimous" && succeeding < k {
+		if idx, err := firstRootMemberErr(); err != nil {
+			return DecideResult{}, fmt.Errorf(
+				"quorum %q failed closed on member %q: %s",
+				quorumName,
+				qc.Members[idx],
+				s.Cfg.SanitizeErrorWith(err, callerKey),
+			)
 		}
 	}
 	if succeeding < requiredVotes {
-		for i := range k {
-			if memberErrs[i] != nil {
-				return DecideResult{}, fmt.Errorf(
-					"quorum %q failed (%d/%d members succeeded, required %d); first error from %q: %s",
-					quorumName,
-					succeeding,
-					k,
-					requiredVotes,
-					qc.Members[i],
-					s.Cfg.SanitizeErrorWith(memberErrs[i], callerKey),
-				)
-			}
+		if idx, err := firstRootMemberErr(); err != nil {
+			return DecideResult{}, fmt.Errorf(
+				"quorum %q failed (%d/%d members succeeded, required %d); first error from %q: %s",
+				quorumName,
+				succeeding,
+				k,
+				requiredVotes,
+				qc.Members[idx],
+				s.Cfg.SanitizeErrorWith(err, callerKey),
+			)
 		}
 		return DecideResult{}, fmt.Errorf("quorum %q failed (%d/%d members succeeded, required %d)", quorumName, succeeding, k, requiredVotes)
 	}
