@@ -1,5 +1,6 @@
 # December 2026
 
+* **Fix**: [Fail closed pre-tool-use hook on exit 2 and clarify Kleene docs](19-fix-pre-tool-use-gate-and-kleene-docs.md) - Changed `pre-tool-use.sh` to exit `2` on fail, uncertain, empty stdin, and errors instead of fail-open `exit 1`, and corrected Strong Kleene `pass_if` uncertainty docs.
 * **Feature**: [Improve agent skill triggers and add what-if init --skill](19-improve-skill-discovery-and-init.md) - Sharpened MCP tool and server trigger text, rewrote `SKILL.md` around capability gaps, and added `what-if init --skill` to install the bundled skill locally.
 * **Documentation**: [Rework documentation guides with visuals, callouts, and plain-language introductions](01-rework-docs-visuals-and-guides.md) - Added light/dark SVG diagrams, callout cards, plain-language introductions, grouped configuration tables, compact Mermaid charts, and table code-wrapping fixes.
 * **Change**: [Show hooks and filter on the landing page](01-show-hooks-and-filter-on-site.md) - Three-tab uses flow (in the loop, before tool calls, in your shell), smaller features folded into existing sections, and a question-to-gate path on the integrations page.

@@ -338,14 +338,14 @@ schema_version = <span class="c-s">"1"</span>
 name           = <span class="c-s">"tool-call-safety"</span>
 version        = <span class="c-s">"1.0.0"</span>
 model          = <span class="c-s">"accurate"</span>
-pass_if        = <span class="c-s">"!destructive &amp;&amp; !destructive.uncertain"</span>
+pass_if        = <span class="c-s">"!destructive"</span>
 
 <span class="c-k">[questions.destructive]</span>
 type           = <span class="c-s">"noul"</span>
 min_confidence = 0.80
 instructions   = <span class="c-s">"Does this tool call delete, drop or reset state?"</span>
 
-<span class="c-c"># the hook exits 0: run it, 2: ask you, 1: block it</span></code></pre>
+<span class="c-c"># exit 0: allow, exit 2: block (fail, uncertain, or error)</span></code></pre>
     </div>
     <div class="code-panel" role="tabpanel" id="p-ctr" aria-labelledby="t-ctr">
 <div class="install"><code><span class="c-p" aria-hidden="true">$ </span>podman pull ghcr.io/roundhouse-is/what-if:latest</code><button type="button" class="copy" data-copy="podman pull ghcr.io/roundhouse-is/what-if:latest">Copy</button></div>

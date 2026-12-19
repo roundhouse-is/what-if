@@ -4,6 +4,7 @@ Changes to this documentation bundle: pages added, deprecated, or restructured. 
 
 ## 2026-12-19
 
+* **Fix**: [December 2026](logs/2026-12/19-fix-pre-tool-use-gate-and-kleene-docs.md) - Changed `pre-tool-use.sh` to fail closed with `exit 2` on fail, uncertain, empty stdin, and errors instead of fail-open `exit 1`, and corrected Strong Kleene `pass_if` uncertainty docs.
 * **Feature**: [December 2026](logs/2026-12/19-improve-skill-discovery-and-init.md) - Sharpened MCP tool and server trigger text, rewrote `skills/what-if/SKILL.md` around capability gaps, and added `what-if init --skill` for local skill directory installation.
 
 ## 2026-12-01

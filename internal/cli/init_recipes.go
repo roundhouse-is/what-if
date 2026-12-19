@@ -48,8 +48,10 @@ set -euo pipefail
 # Fail-closed coding-agent PreToolUse safety gate powered by what-if.
 # Reads raw tool-call JSON from stdin and exits:
 #   0 -> allow tool execution (pack verdict: pass)
-#   2 -> uncertain outcome; caller/host must confirm with user
-#   1 -> deny tool execution (pack verdict: fail, invalid config, or upstream error)
+#   2 -> block tool execution (pack verdict: fail, uncertain, empty stdin,
+#        invalid config, or upstream error) and emit diagnostics on stderr.
+# Exit 1 is avoided because Claude Code, Cursor, and Gemini CLI treat exit 1
+# as non-blocking (fail-open).
 
 WHAT_IF_BIN="${WHAT_IF_BIN:-what-if}"
 PACK="${WHAT_IF_SAFETY_PACK:-tool-call-safety}"
@@ -57,7 +59,7 @@ PACK="${WHAT_IF_SAFETY_PACK:-tool-call-safety}"
 payload="$(cat)"
 if [[ -z "${payload//[[:space:]]/}" ]]; then
   echo "what-if: empty tool-call payload; failing closed" >&2
-  exit 1
+  exit 2
 fi
 
 set +e
@@ -81,7 +83,7 @@ case "$rc" in
     if [[ -n "$result" ]]; then
       printf '%s\n' "$result" >&2
     fi
-    exit 1
+    exit 2
     ;;
 esac
 `

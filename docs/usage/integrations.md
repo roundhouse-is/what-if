@@ -21,7 +21,7 @@ A gate you can trust takes four steps. Save the questions once, check their word
 | 1. Save | Put the questions, confidence floors and a pass rule in one reviewed file, `.what-if/packs/<name>.toml`. Agents call it by name over MCP. |
 | 2. Check | Run `what-if lint --strict`. It flags leading or negative framing, missing "other" options, and checks that belong in code. It works offline, so it fits in `pre-commit`. See [Instant `pre-commit` pack linting](#instant-pre-commit-pack-linting). |
 | 3. Measure | Run `what-if eval` on a labelled set. It reports calibration and the confidence floor that meets your accuracy target, and `--max-ece` fails CI when calibration drifts. Recorded answers replay offline. See [Deterministic CI calibration gates](#deterministic-ci-calibration-gates). |
-| 4. Gate | Run `what-if init --recipe pre-tool-use`. The hook runs the pack before each tool call: on pass the call runs, on uncertain a person confirms, and on fail or an unreachable endpoint it is blocked. See [Fail-closed `PreToolUse` agent safety gate](#fail-closed-pretooluse-agent-safety-gate). |
+| 4. Gate | Run `what-if init --recipe pre-tool-use`. The hook runs the pack before each tool call: on pass (`exit 0`) the call runs, and on uncertain, fail, empty payload, or an unreachable endpoint it blocks (`exit 2`) with diagnostics on `stderr`. See [Fail-closed `PreToolUse` agent safety gate](#fail-closed-pretooluse-agent-safety-gate). |
 
 ## Wire an MCP host cleanly
 
@@ -96,7 +96,7 @@ schema_version = "1"
 name = "tool-call-safety"
 version = "1.0.0"
 model = "quorum:deploy_gate"
-pass_if = "!destructive && !secret_exposure && !destructive.uncertain && !secret_exposure.uncertain"
+pass_if = "!destructive && !secret_exposure"
 
 [questions.destructive]
 type = "noul"
@@ -109,14 +109,13 @@ min_confidence = 0.80
 instructions = "Does this tool call print, upload, or copy credentials, API keys, or private tokens?"
 ```
 
-The emitted hook reads tool-call JSON on `stdin` and enforces three outcomes:
+The emitted hook reads tool-call JSON on `stdin` and fails closed using two exit codes:
 
 - **Exit `0` (`pass`):** Allow execution.
-- **Exit `2` (`uncertain`):** Stop and request explicit human confirmation.
-- **Exit `1` (`fail` or upstream unreachable):** Fail closed and block execution.
+- **Exit `2` (`uncertain`, `fail`, empty payload, or upstream/config error):** Fail closed and block execution with diagnostics on `stderr` (for `uncertain`, `stderr` instructs the host to request human confirmation). Exit `1` is avoided because Claude Code, Cursor, and Gemini CLI treat `exit 1` as non-blocking (fail-open).
 
 > [!IMPORTANT]
-> **Guard uncertain answers explicitly in `pass_if`.** In Kleene 3-valued pack logic, any refused, skipped, or low-confidence answer evaluates to `unknown` (`!unknown == unknown`). Writing `!destructive.uncertain && !secret_exposure.uncertain` ensures ambiguous calls return `verdict=uncertain` (`exit 2`, ask a human) instead of passing silently.
+> **Bare predicates already propagate uncertainty.** Under Strong Kleene 3-valued logic (`true && unknown == unknown`, `false && unknown == false`), `!destructive && !secret_exposure` automatically evaluates to `verdict="uncertain"` when any answer is uncertain, refused, or skipped and the remaining answers are false. Appending `&& !destructive.uncertain` turns that case into `verdict="fail"` (hard block) instead of `uncertain`.
 
 ## Instant `pre-commit` pack linting
 
