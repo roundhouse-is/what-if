@@ -61,7 +61,7 @@ Settings resolve in order: CLI flags, then `WHAT_IF_*` environment variables, th
 | `WHAT_IF_MEDIA_UPLOAD_MAX_TOTAL_BYTES` | `268435456` | Total active byte cap across ephemeral uploads (`256 MiB`) |
 | `WHAT_IF_MEDIA_UPLOAD_MAX_COUNT` | `128` | Maximum active uploaded artifacts |
 | `WHAT_IF_FFMPEG_PATH` | `ffmpeg` | Path or binary name for non-WAV audio transcoding |
-| `WHAT_IF_FFMPEG_TIMEOUT` | `30s` | Maximum runtime per `ffmpeg` transcode invocation |
+| `WHAT_IF_FFMPEG_TIMEOUT` | `15s` | Maximum runtime per `ffmpeg` transcode invocation |
 
 ### HTTP server and OAuth 2.1
 
@@ -131,7 +131,7 @@ media_upload_max_count = 128
 max_items = 200
 max_parallel = 8
 ffmpeg_path = "ffmpeg"
-ffmpeg_timeout = "30s"
+ffmpeg_timeout = "15s"
 server_token_env = "WHAT_IF_SERVER_TOKEN"
 # server_token_file = "/run/secrets/mcp_token"
 
