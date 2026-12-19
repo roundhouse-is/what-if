@@ -365,6 +365,31 @@ func TestSkillAndInstructionsGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read embedded SKILL.md: %v", err)
 	}
+	fm, err := parseSkillFrontmatter(rawSkill)
+	if err != nil {
+		t.Fatalf("parse SKILL.md frontmatter: %v", err)
+	}
+	fmDesc, _ := fm["description"].(string)
+	for _, want := range []string{
+		"Use when",
+		"triaging",
+		"classifying",
+		"without loading",
+		"out-of-band",
+		"side-by-side",
+		".what-if/packs",
+		"quorum",
+		"Not for",
+	} {
+		if !strings.Contains(fmDesc, want) {
+			t.Fatalf("SKILL.md frontmatter description missing %q: %q", want, fmDesc)
+		}
+	}
+	for _, forbidden := range []string{"noul", "RFC 7396"} {
+		if strings.Contains(fmDesc, forbidden) {
+			t.Fatalf("SKILL.md frontmatter description should omit jargon %q: %q", forbidden, fmDesc)
+		}
+	}
 	skillText := string(rawSkill)
 	for _, want := range []string{
 		"after search or retrieval",
