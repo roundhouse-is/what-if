@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.6.0](https://github.com/roundhouse-is/what-if/compare/v0.5.1...v0.6.0) (2026-12-19)
+
+
+### Features
+
+* **cli:** install agent skill via what-if init ([d5006dd](https://github.com/roundhouse-is/what-if/commit/d5006ddb5e61f5e05c2557b631f05c59b4b3af19))
+* **mcp:** sharpen tool and server trigger text ([6b387df](https://github.com/roundhouse-is/what-if/commit/6b387dffd087e4de0aed2f30bf789da50cbf0a85))
+* **skills:** rewrite skill for agent discovery ([7845e38](https://github.com/roundhouse-is/what-if/commit/7845e389de3b5a270f6ab855613702e6f4b13584))
+
+
+### Bug Fixes
+
+* **auth:** gate X-Forwarded-Proto behind config ([16d7e64](https://github.com/roundhouse-is/what-if/commit/16d7e648993280225913d17d832bb770389c49a5))
+* **cli:** fail closed pre-tool-use hook on exit 2 ([7c9a410](https://github.com/roundhouse-is/what-if/commit/7c9a410b44129d499bffc6624db7ed4b0879f4a5))
+* **cli:** match release assets in actions recipe ([d5a4a47](https://github.com/roundhouse-is/what-if/commit/d5a4a47784d520997acbe34db86bc83259032d32))
+* **decide:** cancel fan-out on error or cancel ([03e1bcb](https://github.com/roundhouse-is/what-if/commit/03e1bcb27b599ce5515126d21239bf1e37b86c8d))
+* **mcpserver:** omit redacted config from healthz ([1e5d21a](https://github.com/roundhouse-is/what-if/commit/1e5d21a4edc06da8f1878da9a10fa0bd957a17c3))
+* **media:** block special CIDRs and split timeout ([4abf985](https://github.com/roundhouse-is/what-if/commit/4abf9852ae33b1b26d8e82c29d1fa01f0546ac70))
+* **media:** use os.OpenRoot and cap total bytes ([54a2caa](https://github.com/roundhouse-is/what-if/commit/54a2caae80dfb44a58c43a8ec2067e243dc1648b))
+* **wire:** match OpenAI answers by name ([8d2b0b0](https://github.com/roundhouse-is/what-if/commit/8d2b0b0f0aae94a0168aebd0a38fd170cd33d475))
+* **wire:** strip span text in VCR cassettes ([22939bc](https://github.com/roundhouse-is/what-if/commit/22939bcc63035b295d135bac596690405c282d67))
+
+
+### Documentation
+
+* align ffmpeg timeout and init MCP snippet ([238e2cb](https://github.com/roundhouse-is/what-if/commit/238e2cb08908f437e681da0a41889db6951f51e7))
+* document skill install and agent triggers ([30a99f4](https://github.com/roundhouse-is/what-if/commit/30a99f42c9b95afa8881936f165931c57eac1b11))
+
+
+### CI
+
+* **deps:** bump googleapis/release-please-action from 5.0.0 to 5.0.2 ([17d2415](https://github.com/roundhouse-is/what-if/commit/17d2415cd70a8745965d0a259db195a28d4ccd44))
+
 ## [0.5.1](https://github.com/roundhouse-is/what-if/compare/v0.5.0...v0.5.1) (2026-12-08)
 
 
