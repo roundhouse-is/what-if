@@ -3,6 +3,10 @@ package cli
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/roundhouse-is/what-if/internal/version"
 )
 
 const (
@@ -101,8 +105,18 @@ repos:
 `
 }
 
+var releaseTagPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+func defaultRecipeVersion() string {
+	v := strings.TrimSpace(version.Version)
+	if releaseTagPattern.MatchString(v) {
+		return v
+	}
+	return "v0.5.1"
+}
+
 func gitHubActionsRecipeYAML() string {
-	return `name: what-if calibration and pack gates
+	return fmt.Sprintf(`name: what-if calibration and pack gates
 
 on:
   pull_request:
@@ -113,7 +127,7 @@ permissions:
   contents: read
 
 env:
-  WHAT_IF_VERSION: "v0.4.0"
+  WHAT_IF_VERSION: "%s"
   WHAT_IF_PACK: ".what-if/packs/pr-readiness.toml"
   WHAT_IF_DATASET: "tests/what-if/golden.jsonl"
   WHAT_IF_CASSETTE: "tests/what-if/golden.vcr.jsonl"
@@ -122,18 +136,19 @@ jobs:
   what-if-gates:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install verified what-if binary
         run: |
           set -euo pipefail
-          ver="${WHAT_IF_VERSION#v}"
           base="https://github.com/roundhouse-is/what-if/releases/download/${WHAT_IF_VERSION}"
-          tarball="what-if_${ver}_linux_amd64.tar.gz"
+          tarball="what-if-${WHAT_IF_VERSION}-linux-amd64.tar.gz"
           tmp="$(mktemp -d)"
-          curl -fsSL "$base/checksums.txt" -o "$tmp/checksums.txt"
+          curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"
           curl -fsSL "$base/$tarball" -o "$tmp/$tarball"
-          (cd "$tmp" && sha256sum --ignore-missing --check checksums.txt)
+          awk -v f="$tarball" '$2 == f' "$tmp/SHA256SUMS" > "$tmp/expected.sha256"
+          test -s "$tmp/expected.sha256"
+          (cd "$tmp" && sha256sum --check expected.sha256)
           tar -xzf "$tmp/$tarball" -C "$tmp" what-if
           install -m 0755 "$tmp/what-if" /usr/local/bin/what-if
           rm -rf "$tmp"
@@ -149,5 +164,5 @@ jobs:
             --pack "$WHAT_IF_PACK" \
             --max-ece 0.10 \
             --min-coverage 0.80
-`
+`, defaultRecipeVersion())
 }
