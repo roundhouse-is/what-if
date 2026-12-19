@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/roundhouse-is/what-if/internal/config"
+	"github.com/roundhouse-is/what-if/skills"
 )
 
 const (
@@ -44,6 +48,7 @@ func newInitCmd(flags *PersistentFlags) *cobra.Command {
 		client    string
 		transport string
 		recipe    string
+		skill     bool
 		serverURL string
 		output    string
 		write     bool
@@ -53,7 +58,7 @@ func newInitCmd(flags *PersistentFlags) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Generate secret-free MCP client configs, config.toml, or hook/CI recipes",
+		Short: "Generate secret-free MCP client configs, config.toml, Agent Skill files, or hook/CI recipes",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			clientChanged := cmd.Flags().Changed("client")
@@ -63,6 +68,18 @@ func newInitCmd(flags *PersistentFlags) *cobra.Command {
 			recipe = strings.ToLower(strings.TrimSpace(recipe))
 			transport = strings.ToLower(strings.TrimSpace(transport))
 
+			if skill && clientChanged {
+				return errors.New("cannot combine --skill with --client")
+			}
+			if skill && (recipeChanged || recipe != "") {
+				return errors.New("cannot combine --skill with --recipe")
+			}
+			if skill {
+				if transportChanged && transport != "stdio" {
+					return errors.New("--transport cannot be combined with --skill")
+				}
+				return runInitSkill(cmd, flags, output, write, force, doctor)
+			}
 			if clientChanged && (recipeChanged || recipe != "") {
 				return errors.New("cannot combine --client with --recipe")
 			}
@@ -121,12 +138,123 @@ func newInitCmd(flags *PersistentFlags) *cobra.Command {
 	f.StringVar(&client, "client", "", "Target client or config: claude-code, claude-desktop, opencode, cursor, codex, mcp-json, config-toml")
 	f.StringVar(&transport, "transport", "stdio", "MCP transport for client configs: stdio or http")
 	f.StringVar(&recipe, "recipe", "", "Emit a hook or CI template instead of client config: pre-tool-use, pre-commit, github-actions")
+	f.BoolVar(&skill, "skill", false, "Emit SKILL.md to stdout or install the bundled what-if Agent Skill directory (.agents/skills/what-if with --write)")
 	f.StringVar(&serverURL, "server-url", "http://127.0.0.1:8790/_/mcp", "Streamable HTTP MCP URL used when --transport=http")
-	f.StringVar(&output, "output", "", "Override destination file path when --write is set")
-	f.BoolVar(&write, "write", false, "Atomically write or merge into the target config file (with 0600 .bak backup)")
-	f.BoolVar(&force, "force", false, "Allow overwriting an existing non-JSON file or replacing an existing codex entry when --write is set")
+	f.StringVar(&output, "output", "", "Override destination file or skill directory path when --write is set")
+	f.BoolVar(&write, "write", false, "Atomically write or merge into the target config file or skill directory (with 0600 .bak backup)")
+	f.BoolVar(&force, "force", false, "Allow overwriting existing skill/non-JSON files or replacing an existing codex entry when --write is set")
 	f.BoolVar(&doctor, "doctor", false, "Run environment health checks on stderr after generating output")
 	return cmd
+}
+
+type embeddedSkillFile struct {
+	relPath string
+	data    []byte
+}
+
+func runInitSkill(cmd *cobra.Command, flags *PersistentFlags, output string, write, force, doctor bool) error {
+	if !write {
+		data, err := fs.ReadFile(skills.FS, path.Join("what-if", "SKILL.md"))
+		if err != nil {
+			return fmt.Errorf("read embedded SKILL.md: %w", err)
+		}
+		if _, err := cmd.OutOrStdout().Write(data); err != nil {
+			return err
+		}
+		return maybeRunInitDoctor(cmd, flags, doctor)
+	}
+
+	targetDir := strings.TrimSpace(output)
+	if targetDir == "" {
+		targetDir = filepath.Join(".", ".agents", "skills", "what-if")
+	}
+	if info, err := os.Lstat(targetDir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to write into symlink skill directory %s", targetDir)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("skill output path %s exists and is not a directory", targetDir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check skill output path %s: %w", targetDir, err)
+	}
+
+	var files []embeddedSkillFile
+	const rootDir = "what-if"
+	err := fs.WalkDir(skills.FS, rootDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		raw, rerr := fs.ReadFile(skills.FS, p)
+		if rerr != nil {
+			return rerr
+		}
+		rel := strings.TrimPrefix(p, rootDir+"/")
+		files = append(files, embeddedSkillFile{relPath: rel, data: raw})
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("read embedded skill files: %w", err)
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].relPath < files[j].relPath
+	})
+
+	// Pre-flight parent directories, destinations, symlinks, and .bak targets before mutating disk.
+	cleanTarget := filepath.Clean(targetDir)
+	for _, f := range files {
+		dstPath := filepath.Join(cleanTarget, filepath.FromSlash(f.relPath))
+		for parent := filepath.Dir(dstPath); parent != cleanTarget && parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
+			pinfo, perr := os.Lstat(parent)
+			if perr == nil {
+				if pinfo.Mode()&os.ModeSymlink != 0 {
+					return fmt.Errorf("refusing to traverse symlink directory %s", parent)
+				}
+				if !pinfo.IsDir() {
+					return fmt.Errorf("skill parent path %s exists and is not a directory", parent)
+				}
+			} else if !errors.Is(perr, os.ErrNotExist) {
+				return fmt.Errorf("check skill parent path %s: %w", parent, perr)
+			}
+		}
+
+		info, serr := os.Lstat(dstPath)
+		if serr == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing to overwrite symlink %s", dstPath)
+			}
+			if info.IsDir() {
+				return fmt.Errorf("refusing to overwrite directory %s with skill file", dstPath)
+			}
+			if !force {
+				return fmt.Errorf("refusing to overwrite existing %s without --force", dstPath)
+			}
+			bakPath := dstPath + ".bak"
+			if binfo, berr := os.Lstat(bakPath); berr == nil {
+				if binfo.Mode()&os.ModeSymlink != 0 {
+					return fmt.Errorf("refusing to overwrite backup symlink %s", bakPath)
+				}
+				if binfo.IsDir() {
+					return fmt.Errorf("refusing to overwrite backup directory %s", bakPath)
+				}
+			} else if !errors.Is(berr, os.ErrNotExist) {
+				return fmt.Errorf("check backup path %s: %w", bakPath, berr)
+			}
+		} else if !errors.Is(serr, os.ErrNotExist) {
+			return fmt.Errorf("check existing %s: %w", dstPath, serr)
+		}
+	}
+
+	for _, f := range files {
+		dstPath := filepath.Join(targetDir, filepath.FromSlash(f.relPath))
+		if err := writeNewOrForcedFile(dstPath, f.data, 0o644, force); err != nil {
+			return err
+		}
+	}
+	return maybeRunInitDoctor(cmd, flags, doctor)
 }
 
 func runInitRecipe(cmd *cobra.Command, flags *PersistentFlags, recipe, output string, write, force, doctor bool) error {

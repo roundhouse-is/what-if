@@ -55,6 +55,7 @@ what-if eval --replay golden.cassette.jsonl --dataset golden.jsonl --pack .what-
 Emit secret-free host snippets, starter config, or hook/CI recipes using env-var references (`${WHAT_IF_API_KEY}`, `${WHAT_IF_SERVER_TOKEN}`) rather than raw credentials:
 
 - **MCP clients & config:** `--client claude-code|claude-desktop|opencode|cursor|codex|mcp-json|config-toml` (`--transport stdio|http`, `--server-url <url>`, `--output <path>`, `--write` atomic merge with `0600` `.bak` backup, refuses `.jsonc` comments; `--doctor` prints health table on `stderr`).
+- **Agent Skill:** `--skill` emits `SKILL.md` to `stdout`, or installs `SKILL.md` and `references/*.md` into `.agents/skills/what-if` (override with `--output <dir>`, e.g. `~/.agents/skills/what-if`) when `--write` is passed (`--force` backs up existing files to `0600` `.bak`).
 - **Automation recipes:** `--recipe pre-tool-use|pre-commit|github-actions` (pass `--write` to install into `.what-if/` / `.github/workflows/`):
   - `pre-tool-use`: fail-closed agent tool hook (exits `0` pass, `2` uncertain/confirm, `1` fail or unreachable).
   - `pre-commit`: offline `what-if lint` hook over `.what-if/packs/*` and `*.pack.toml`/`*.pack.json`.
