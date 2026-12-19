@@ -924,14 +924,25 @@ func TestMCPFilterAndStructuredRerankAndUsage(t *testing.T) {
 	for _, tl := range toolsRes.Tools {
 		descs[tl.Name] = tl.Description
 	}
-	if !strings.Contains(descs["decide"], "after search or retrieval") || !strings.Contains(descs["decide"], "filter") {
-		t.Fatalf("expected usage triggers in decide description, got %q", descs["decide"])
+	for _, want := range []string{"after search or retrieval", "filter", "classify", "triage", "score", "without bloating context", "pack", "quorum"} {
+		if !strings.Contains(descs["decide"], want) {
+			t.Fatalf("expected %q in decide description, got %q", want, descs["decide"])
+		}
 	}
-	if !strings.Contains(descs["what_if"], "counterfactual") {
-		t.Fatalf("expected counterfactual guidance in what_if description, got %q", descs["what_if"])
+	for _, want := range []string{"plans", "configs", "patches", "side-by-side", "counterfactual"} {
+		if !strings.Contains(descs["what_if"], want) {
+			t.Fatalf("expected %q in what_if description, got %q", want, descs["what_if"])
+		}
 	}
-	if !strings.Contains(descs["rerank"], "after search or retrieval") {
-		t.Fatalf("expected retrieval trigger in rerank description, got %q", descs["rerank"])
+	for _, want := range []string{"after search or retrieval", "logs", "commits", "into context"} {
+		if !strings.Contains(descs["rerank"], want) {
+			t.Fatalf("expected %q in rerank description, got %q", want, descs["rerank"])
+		}
+	}
+	for _, want := range []string{"quorums", "Decision Packs"} {
+		if !strings.Contains(descs["list_deciders"], want) {
+			t.Fatalf("expected %q in list_deciders description, got %q", want, descs["list_deciders"])
+		}
 	}
 
 	// 1. decide with items + filter="all" returns compact matched + uncertain_ids + dropped_count + usage/tier/latency.

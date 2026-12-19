@@ -51,9 +51,9 @@ func New(svc *decide.Service) *mcp.Server {
 		OpenWorldHint:   boolPtr(true),
 	}
 
-	decideDesc := "Use after search or retrieval to filter or tag candidate items against criteria (with optional filter='all'|'any'), or before acting to gate a state against 1..400 calibrated yes/no (noul), choice, or score questions in one pass."
+	decideDesc := "Batch-filter, classify, triage, or score candidate items in parallel after search or retrieval without bloating context (items + filter='all'|'any'), run a loaded .what-if/packs policy gate (pack), or evaluate a state against 1..400 calibrated yes/no, classification, or severity checks (with optional multi-model quorum consensus) in one pass."
 	if svc.Cfg.MediaEnabled() {
-		decideDesc = fmt.Sprintf("Use after search or retrieval to filter or tag candidate items against criteria (with optional filter='all'|'any'), to inspect out-of-band media: %s, or to gate a state against 1..400 calibrated yes/no (noul), choice, or score questions in one pass.", strings.Join(svc.Cfg.EffectiveMediaModalities(), ", "))
+		decideDesc = fmt.Sprintf("Batch-filter, classify, triage, or score candidate items in parallel after search or retrieval without bloating context (items + filter='all'|'any'), inspect out-of-band media: %s without loading binary or base64 into context, run a loaded .what-if/packs policy gate (pack), or evaluate a state against 1..400 calibrated yes/no, classification, or severity checks (with optional multi-model quorum consensus) in one pass.", strings.Join(svc.Cfg.EffectiveMediaModalities(), ", "))
 	}
 
 	srv.AddTool(&mcp.Tool{
@@ -67,7 +67,7 @@ func New(svc *decide.Service) *mcp.Server {
 	srv.AddTool(&mcp.Tool{
 		Name:        "what_if",
 		Title:       "What-If Comparison",
-		Description: "Use when choosing between 2..16 candidate plans, patches, or state variants: compare counterfactual scenarios (state or RFC 7396 merge patch) against one shared question rubric to surface ranking deltas and choice flips.",
+		Description: "Compare 2..16 candidate plans, configs, patches, or options side-by-side against shared evaluation criteria (counterfactual state or RFC 7396 merge patch) to rank trade-offs, measure baseline deltas, and spot questions whose winning scenario flips.",
 		InputSchema: buildWhatIfSchema(svc.Cfg, svc.FFmpegAvailable, svc.Packs),
 		Annotations: roAnnotations,
 	}, handleWhatIf(svc))
@@ -75,7 +75,7 @@ func New(svc *decide.Service) *mcp.Server {
 	srv.AddTool(&mcp.Tool{
 		Name:        "rerank",
 		Title:       "Rerank Documents",
-		Description: "Use after search or retrieval to rank 1..256 candidate snippets, documents, or JSON records against a query before reading full sources (via POST /v1/rerank or chunked System One noul fallback).",
+		Description: "Use after search or retrieval to rank 1..256 candidate snippets, logs, commits, documents, or JSON records against a query before loading full sources into context (via POST /v1/rerank with automatic calibrated yes/no fallback).",
 		InputSchema: buildRerankSchema(svc.Cfg),
 		Annotations: roAnnotations,
 	}, handleRerank(svc))
@@ -83,7 +83,7 @@ func New(svc *decide.Service) *mcp.Server {
 	srv.AddTool(&mcp.Tool{
 		Name:        "list_deciders",
 		Title:       "List Deciders",
-		Description: "List configured semantic tiers, server media capabilities, and optional live upstream decision models.",
+		Description: "List configured semantic tiers, multi-model quorums, loaded .what-if/packs Decision Packs, server media capabilities, and optional live upstream decision models.",
 		InputSchema: buildListDecidersSchema(svc.Cfg),
 		Annotations: roAnnotations,
 	}, handleListDeciders(svc))

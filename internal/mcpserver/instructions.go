@@ -22,12 +22,12 @@ func serverInstructions(cfg config.Config, ffmpegAvailable bool) string {
 func serverInstructionsWithPacks(cfg config.Config, ffmpegAvailable bool, packs *pack.Registry) string {
 	var b strings.Builder
 	if cfg.MediaEnabled() {
-		b.WriteString("what-if evaluates structured, calibrated decisions over state and media in a single pass; use it after search or retrieval to filter or rank candidates, or before acting to gate decisions.\n")
+		fmt.Fprintf(&b, "what-if offloads bulk filtering, classification, scoring, %s inspection, and multi-model quorum consensus over state and media in a single calibrated pass; use it after search or retrieval to filter or rank candidates without bloating context, to compare options side-by-side, or before high-stakes actions to run Decision Packs or quorum gates.\n", strings.Join(cfg.EffectiveMediaModalities(), "/"))
 	} else {
-		b.WriteString("what-if evaluates structured, calibrated decisions over state in a single pass; use it after search or retrieval to filter or rank candidates, or before acting to gate decisions.\n")
+		b.WriteString("what-if offloads bulk filtering, classification, scoring, and multi-model quorum consensus over state in a single calibrated pass; use it after search or retrieval to filter or rank candidates without bloating context, to compare options side-by-side, or before high-stakes actions to run Decision Packs or quorum gates.\n")
 	}
 	b.WriteString("Tools:\n")
-	b.WriteString("- decide: Use after search or retrieval or before acting; evaluate 1..400 typed questions (noul, choice, score")
+	b.WriteString("- decide: Batch-filter, classify, triage, or score items after search or retrieval (items + optional filter=\"all\"|\"any\"), run a loaded Decision Pack (pack), or evaluate 1..400 typed checks (noul, choice, score")
 	if cfg.EnableSpans {
 		b.WriteString(", span")
 	}
@@ -35,10 +35,10 @@ func serverInstructionsWithPacks(cfg config.Config, ffmpegAvailable bool, packs 
 	if cfg.MediaEnabled() {
 		b.WriteString(" (+ optional media)")
 	}
-	b.WriteString(" or a batch items map (with optional filter=\"all\"|\"any\").\n")
-	b.WriteString("- what_if: Compare 2..16 candidate plans or state scenarios against one shared question rubric to see ranking deltas and choice flips.\n")
-	b.WriteString("- rerank: Rank 1..256 candidate strings or JSON records against a query via /v1/rerank with automatic System One noul fallback.\n")
-	b.WriteString("- list_deciders: Inspect configured model tiers, media capabilities")
+	b.WriteString(" with optional quorum consensus.\n")
+	b.WriteString("- what_if: Compare 2..16 candidate plans, configs, patches, or state scenarios side-by-side against shared criteria to see baseline deltas, rankings, and choice flips.\n")
+	b.WriteString("- rerank: Rank 1..256 candidate snippets, logs, or JSON records against a query via /v1/rerank (with calibrated noul fallback) before reading full sources into context.\n")
+	b.WriteString("- list_deciders: Inspect configured model tiers, multi-model quorums, Decision Packs, media capabilities")
 	if !cfg.LockTiers {
 		b.WriteString(", and live upstream decision models")
 	}
