@@ -40,7 +40,7 @@ The `what-if` binary serves both MCP hosts (`mcp`, `serve`) and direct shell wor
 | `what-if rerank` | Rank documents against a query | `--query`, `--doc`, `--docs-file`, `--top-n`, `--return-documents`, `--json` |
 | `what-if models` | Show configured tiers, quorums, loaded decision packs, and live upstream models | `--no-upstream`, `--json` |
 | `what-if doctor` | Validate config, media roots, `ffmpeg`, and upstream connectivity | `--json` |
-| `what-if init` | Emit secret-free MCP host configs, starter `config.toml`, or hook/CI recipes | `--client` (`claude-code`/`claude-desktop`/`opencode`/`cursor`/`codex`/`mcp-json`/`config-toml`), `--transport` (`stdio`/`http`), `--recipe` (`pre-tool-use`/`pre-commit`/`github-actions`), `--server-url`, `--output`, `--write`, `--force`, `--doctor` |
+| `what-if init` | Emit secret-free MCP host configs, starter `config.toml`, bundled Agent Skill files, or hook/CI recipes | `--client` (`claude-code`/`claude-desktop`/`opencode`/`cursor`/`codex`/`mcp-json`/`config-toml`), `--transport` (`stdio`/`http`), `--recipe` (`pre-tool-use`/`pre-commit`/`github-actions`), `--skill`, `--server-url`, `--output`, `--write`, `--force`, `--doctor` |
 | `what-if version` | Print build version, commit, and timestamp | None |
 
 `--pack <name-or-path>` loads a Decision Pack from `pack_dirs` or an explicit `.toml`/`.json` path and is mutually exclusive with `--noul`, `--choice`, `--score`, `--span`, and `--questions-file`.

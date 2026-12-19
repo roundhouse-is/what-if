@@ -12,10 +12,10 @@ tags: [reference, mcp, schema, tools]
 
 | Tool | When to call it | Returns |
 |---|---|---|
-| `decide` | Gate a single `state` (with optional media) or filter/tag a batch of `items` | Calibrated `answers`, `confidence`, `top2_margin`, `uncertain` (or compact `matched` / `uncertain_ids` with `filter`) |
-| `what_if` | Compare 2 to 16 scenario patches or states against a baseline | Per-scenario answers, `deltas_vs_base`, `flips_vs_base`, and `sensitivity` leverage ranking |
-| `rerank` | Sort 1 to 256 search hits (strings or JSON objects) by fit | Relevance-sorted indices and scores (with chunked `noul` fallback if `/v1/rerank` is absent) |
-| `list_deciders` | Discover tiers, quorums, Decision Packs, and allowed media modes before calling | Configured `tiers`, `quorums`, `packs`, `lock_packs`/`lock_tiers`, `media`, and upstream models |
+| `decide` | Batch-filter, classify, triage, or score `items` after search or retrieval without bloating context, inspect out-of-band media, run a `.what-if/packs` gate, or evaluate one `state` with optional quorum consensus | Calibrated `answers`, `confidence`, `top2_margin`, `uncertain` (or compact `matched` / `uncertain_ids` with `filter`) |
+| `what_if` | Compare 2 to 16 candidate plans, configs, patches, or state options side-by-side against a baseline | Per-scenario answers, `deltas_vs_base`, `flips_vs_base`, and `sensitivity` leverage ranking |
+| `rerank` | Sort 1 to 256 search hits, logs, commits, or JSON records before loading full sources into context | Relevance-sorted indices and scores (with chunked `noul` fallback if `/v1/rerank` is absent) |
+| `list_deciders` | Discover tiers, multi-model quorums, `.what-if/packs` Decision Packs, and allowed media modes before calling | Configured `tiers`, `quorums`, `packs`, `lock_packs`/`lock_tiers`, `media`, and upstream models |
 
 > [!NOTE]
 > Pass structured map and array arguments (`questions`, `items`, `scenarios`, `media`, `documents`) as native JSON objects or arrays. For MCP clients that serialize dynamic objects as strings, valid JSON-encoded string equivalents are accepted as well.
@@ -96,7 +96,7 @@ List configured semantic tiers (`fast`, `accurate`, `omni`), configured multi-mo
 
 ## Bundled skill (Skills over MCP)
 
-`what-if` implements the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640) with `directoryRead: true`, embedding [the `what-if` Agent Skill](https://github.com/roundhouse-is/what-if/tree/main/skills/what-if/SKILL.md) with progressive disclosure directly inside the binary (`SKILL.md` for core MCP runtime rules plus on-demand `references/packs-and-quorums.md` and `references/cli-workflows.md`):
+`what-if` implements the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640) with `directoryRead: true`, embedding [the `what-if` Agent Skill](https://github.com/roundhouse-is/what-if/tree/main/skills/what-if/SKILL.md) with progressive disclosure directly inside the binary (`SKILL.md` for core MCP runtime rules plus on-demand `references/packs-and-quorums.md` and `references/cli-workflows.md`). For hosts that do not implement `io.modelcontextprotocol/skills`, run `what-if init --skill --write` (default `.agents/skills/what-if`, override with `--output <dir>`) to install the same embedded tree on disk.
 
 | Method | Request Params | Response / Contract |
 |---|---|---|

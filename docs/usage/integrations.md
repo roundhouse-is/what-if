@@ -36,7 +36,13 @@ what-if init --client config-toml
 
 # Verify upstream health on stderr without breaking stdout JSON redirection
 what-if init --client mcp-json --doctor > mcp.json
+
+# Install the embedded Agent Skill so lazy-MCP hosts see triggers before loading tool schemas
+what-if init --skill --write
+what-if init --skill --write --output ~/.agents/skills/what-if
 ```
+
+Pairing the local skill directory with the MCP client config lets hosts that do not mount `io.modelcontextprotocol/skills` (or that defer MCP tool descriptions until search) see when to call `what-if`.
 
 Sample `stdout` for `what-if init --client claude-code` (all secrets referenced via environment variables):
 
