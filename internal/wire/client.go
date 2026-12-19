@@ -165,7 +165,7 @@ func (c *Client) Decide(ctx context.Context, target config.ResolvedTarget, ask A
 			return Reply{}, fmt.Errorf("vcr replay miss for %s (op=decide, model=%s, questions=[%s])", digest, target.Model, strings.Join(ask.Questions.Keys(), ","))
 		}
 		c.notifyCache("vcr_replay")
-		return reply, nil
+		return rehydrateReplySpans(reply, ask), nil
 	}
 
 	if c.Cassette != nil && c.Cassette.Mode() == "record" {
@@ -189,7 +189,7 @@ func (c *Client) Decide(ctx context.Context, target config.ResolvedTarget, ask A
 		if err == nil {
 			if reply, ok := c.Cache.GetDecide(digest); ok {
 				c.notifyCache("hit")
-				return reply, nil
+				return rehydrateReplySpans(reply, ask), nil
 			}
 			c.notifyCache("miss")
 		}
