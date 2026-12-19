@@ -148,6 +148,7 @@ type AuthConfig struct {
 	JWKSCacheTTL                  Duration `toml:"jwks_cache_ttl"`
 	IntrospectionCacheTTL         Duration `toml:"introspection_cache_ttl"`
 	AllowMissingExpiration        bool     `toml:"allow_missing_expiration"`
+	TrustProxyHeaders             bool     `toml:"trust_proxy_headers"`
 	Passthrough                   bool     `toml:"passthrough"`
 	PassthroughHeader             string   `toml:"passthrough_header"`
 }
@@ -748,6 +749,9 @@ func applyAuthEnv(a *AuthConfig) error {
 		return err
 	}
 	if err := setBool(&a.AllowMissingExpiration, "WHAT_IF_AUTH_ALLOW_MISSING_EXPIRATION"); err != nil {
+		return err
+	}
+	if err := setBool(&a.TrustProxyHeaders, "WHAT_IF_AUTH_TRUST_PROXY_HEADERS"); err != nil {
 		return err
 	}
 	if err := setBool(&a.Passthrough, "WHAT_IF_AUTH_PASSTHROUGH"); err != nil {
@@ -1640,6 +1644,7 @@ func (c Config) Redacted() map[string]any {
 			"jwks_cache_ttl":            c.Auth.JWKSCacheTTL.String(),
 			"introspection_cache_ttl":   c.Auth.IntrospectionCacheTTL.String(),
 			"allow_missing_expiration":  c.Auth.AllowMissingExpiration,
+			"trust_proxy_headers":       c.Auth.TrustProxyHeaders,
 			"passthrough":               c.Auth.Passthrough,
 			"passthrough_header":        c.Auth.EffectivePassthroughHeader(strings.TrimSpace(c.ServerToken) != "" || c.Auth.OAuthEnabled()),
 		},
