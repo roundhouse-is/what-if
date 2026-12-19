@@ -254,7 +254,7 @@ func TestHybridAuthStaticOAuthJWKSIntrospectionAndPassthrough(t *testing.T) {
 	t.Cleanup(ts.Close)
 	tsURL = ts.URL
 
-	// 1. /healthz never leaks secrets.
+	// 1. /healthz never leaks secrets or config topology.
 	healthResp, err := http.Get(ts.URL + "/healthz")
 	if err != nil {
 		t.Fatal(err)
@@ -272,11 +272,40 @@ func TestHybridAuthStaticOAuthJWKSIntrospectionAndPassthrough(t *testing.T) {
 	}
 	_ = healthResp.Body.Close()
 	hs := hb.String()
-	if strings.Contains(hs, staticToken) || strings.Contains(hs, introSecret) || strings.Contains(hs, defaultUpKey) {
-		t.Fatalf("/healthz leaked secret: %s", hs)
+	var healthBody map[string]any
+	if err := json.Unmarshal([]byte(hs), &healthBody); err != nil {
+		t.Fatalf("decode /healthz JSON: %v (body: %s)", err, hs)
 	}
-	if !strings.Contains(hs, `"introspection_secret_set":true`) || !strings.Contains(hs, `"server_token_set":true`) {
-		t.Fatalf("expected secret booleans in /healthz: %s", hs)
+	if healthBody["status"] != "ok" {
+		t.Fatalf("expected /healthz status ok, got %v", healthBody["status"])
+	}
+	if _, ok := healthBody["version"]; !ok {
+		t.Fatalf("expected version key in /healthz: %s", hs)
+	}
+	if _, ok := healthBody["commit"]; !ok {
+		t.Fatalf("expected commit key in /healthz: %s", hs)
+	}
+	if _, ok := healthBody["config"]; ok {
+		t.Fatalf("expected config key absent from /healthz: %s", hs)
+	}
+	for _, forbidden := range []string{
+		staticToken,
+		introSecret,
+		defaultUpKey,
+		`"introspection_secret_set"`,
+		`"server_token_set"`,
+		`"base_url"`,
+		`"media_roots"`,
+		`"pack_dirs"`,
+		ts.URL,
+		cfg.Auth.Issuer,
+		idp.URL,
+		defaultUpstream.URL,
+		crossUpstream.URL,
+	} {
+		if strings.Contains(hs, forbidden) {
+			t.Fatalf("/healthz leaked %q: %s", forbidden, hs)
+		}
 	}
 
 	// 2. Insufficient scope opaque token returns 403.
